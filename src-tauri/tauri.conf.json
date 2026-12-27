@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "龙头战法复盘",
+  "version": "1.0.0",
+  "identifier": "com.longtou.review",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "龙头战法复盘",
+        "width": 1480,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 680,
+        "backgroundColor": "#f6f1e7"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "Business",
+    "shortDescription": "龙头战法每日复盘",
+    "longDescription": "在本机阅读五张龙头战法复盘表，并由 MCP 写入复盘数据。Excel 只用于导出。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "resources": [
+      "resources/reviews.json",
+      "resources/review-template.xlsx"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "exceptionDomain": ""
+    }
+  }
+}

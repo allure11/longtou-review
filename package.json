@@ -1,0 +1,15 @@
+{
+  "name": "longtou-review",
+  "version": "1.0.0",
+  "private": true,
+  "description": "龙头战法每日复盘桌面应用",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml && python3 -m pytest -q"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

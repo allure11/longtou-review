@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>龙头战法复盘</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="rail">
+        <p class="eyebrow">龙头战法</p>
+        <h1>每日复盘</h1>
+        <p class="lede">先看今天怎么做，再看数字和证据。原文都还在，默认收起。</p>
+        <label class="date-label" for="trade-date">交易日</label>
+        <select id="trade-date"></select>
+        <button class="export" id="export-btn" type="button">导出 Excel</button>
+        <p class="hint" id="data-hint">数据保存在这台 Mac 本机。导出文件名与原来的「炒股复盘12.25.xlsx」一致。</p>
+      </aside>
+      <main class="main">
+        <p class="error" id="error" hidden></p>
+        <header class="decision" id="decision"></header>
+        <nav class="tabs" id="tabs" aria-label="复盘表"></nav>
+        <div id="panel"></div>
+        <section class="panel issues" id="issues" hidden>
+          <h3>校验</h3>
+          <ul id="issue-list"></ul>
+        </section>
+      </main>
+    </div>
+    <script src="./app.js"></script>
+  </body>
+</html>

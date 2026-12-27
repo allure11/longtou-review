@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口读取本机复盘并导出 Excel",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}
