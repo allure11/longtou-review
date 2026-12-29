@@ -104,7 +104,8 @@ fn run_tool(name: &str, args: &Value) -> Result<Value, String> {
 fn write_message(message: &Value) -> io::Result<()> {
     let body = message.to_string();
     let mut stdout = io::stdout();
-    write!(stdout, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
+    // MCP stdio 传输规范：消息按行分隔（不得使用 Content-Length 帧）
+    writeln!(stdout, "{body}")?;
     stdout.flush()
 }
 

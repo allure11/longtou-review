@@ -12,16 +12,27 @@
         <p class="eyebrow">龙头战法</p>
         <h1>每日复盘</h1>
         <p class="lede">先看今天怎么做，再看数字和证据。原文都还在，默认收起。</p>
-        <label class="date-label" for="trade-date">交易日</label>
-        <select id="trade-date"></select>
-        <button class="export" id="export-btn" type="button">导出 Excel</button>
+        <p class="date-label" id="trade-date-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 9.5h16M8 3.8v3.2M16 3.8v3.2"/><path d="M8 13h2M12 13h2M16 13h0.2M8 16.2h2M12 16.2h2"/></svg><span>交易日</span></p>
+        <div id="trade-date" class="calendar" role="group" aria-labelledby="trade-date-label"></div>
+        <button class="export" id="export-btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10"/><path d="M8.2 11.2 12 15l3.8-3.8"/><path d="M5 18.5h14"/></svg><span>导出 Excel</span></button>
         <p class="hint" id="data-hint">数据保存在这台 Mac 本机。导出文件名与原来的「炒股复盘12.25.xlsx」一致。</p>
       </aside>
       <main class="main">
         <p class="error" id="error" hidden></p>
-        <header class="decision" id="decision"></header>
+        <header class="decision loading" id="decision">
+          <p class="eyebrow">读取中</p>
+          <h2>正在读取本机复盘</h2>
+          <p class="action-line">今天怎么做，马上显示</p>
+          <p class="sentence">阶段、仓位和数字出来之前，不补造任何结论。</p>
+        </header>
         <nav class="tabs" id="tabs" aria-label="复盘表"></nav>
-        <div id="panel"></div>
+        <div id="panel">
+          <section class="panel empty loading-panel">
+            <p class="empty-kicker">读取中</p>
+            <h3>正在打开这一天</h3>
+            <p>表格会按本机已保存的数据出现。没有的数字保持空白或待补录。</p>
+          </section>
+        </div>
         <section class="panel issues" id="issues" hidden>
           <h3>校验</h3>
           <ul id="issue-list"></ul>
