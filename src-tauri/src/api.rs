@@ -199,7 +199,25 @@ pub fn start_api(state: Arc<SharedState>) -> Result<(), String> {
                 });
                 match exported {
                     Ok((filename, bytes)) => {
-                        let disposition = format!("attachment; filename=\"{filename}\"");
+                        // HTTP 头只能是 ASCII：中文文件名用 RFC 5987 的 filename* 传，另给 ASCII 回退名。
+                        let ascii: String = filename
+                            .chars()
+                            .map(|ch| if ch.is_ascii() && ch != '"' && ch != '\\' { ch } else { '_' })
+                            .collect();
+                        let encoded: String = filename
+                            .as_bytes()
+                            .iter()
+                            .map(|&b| {
+                                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                                    (b as char).to_string()
+                                } else {
+                                    format!("%{:02X}", b)
+                                }
+                            })
+                            .collect();
+                        let disposition = format!(
+                            "attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
+                        );
                         let response = Response::from_data(bytes)
                             .with_status_code(StatusCode(200))
                             .with_header(

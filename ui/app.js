@@ -24,7 +24,7 @@ const STAGE_RULE = {
   "6-主跌退潮期": "R0 主跌退潮",
 };
 
-const state = { book: null, day: null, date: "", tab: "overview" };
+const state = { book: null, day: null, date: "", tab: "overview", calendarMonth: "" };
 
 function show(value) {
   if (value === null || value === undefined || value === "") return "—";
@@ -271,7 +271,13 @@ function reasonText(thermo) {
   return `跌停 ${show(thermo.limitDown)} 家，涨停 ${show(thermo.limitUp)} 家，最高板 ${show(thermo.highest)}`;
 }
 
-function deltaText(current, previous, kind, worseWhenUp = false) {
+function signTone(value) {
+  const n = num(value);
+  if (n === null || n === 0) return "";
+  return n > 0 ? "rise" : "fall";
+}
+
+function deltaText(current, previous, kind) {
   const now = num(current);
   const before = num(previous);
   if (now === null || before === null) return { text: "较上日 —", tone: "" };
@@ -280,17 +286,13 @@ function deltaText(current, previous, kind, worseWhenUp = false) {
   if (kind === "pct") text = `${diff > 0 ? "+" : ""}${(diff * 100).toFixed(2)} 个百分点`;
   else if (kind === "rate") text = `${diff > 0 ? "+" : ""}${(diff * 100).toFixed(2)}%`;
   else text = `${diff > 0 ? "+" : ""}${diff.toFixed(kind === "money" ? 2 : 0)}`;
-  let tone = "";
-  if (diff !== 0 && kind !== "money") {
-    const improved = worseWhenUp ? diff < 0 : diff > 0;
-    tone = improved ? "up" : "down";
-  }
-  return { text: `较上日 ${text}`, tone };
+  return { text: `较上日 ${text}`, tone: signTone(diff) };
 }
 
-function tile(label, value, delta) {
+function tile(label, value, delta, valueTone = "", blockTone = valueTone) {
   const change = delta ? `<span class="delta ${delta.tone}">${escapeHtml(delta.text)}</span>` : "";
-  return `<div class="tile"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}${change}</dd></div>`;
+  const block = blockTone ? ` ${blockTone}` : "";
+  return `<div class="tile${block}"><dt>${escapeHtml(label)}</dt><dd class="${valueTone}">${escapeHtml(value)}${change}</dd></div>`;
 }
 
 function renderDecision() {
@@ -299,7 +301,9 @@ function renderDecision() {
   const cap = state.day?.computed?.position ?? capOf(thermo);
   const watch = nextWatchShort();
   const dayReady = Boolean(state.day?.day);
-  document.getElementById("decision").innerHTML = `
+  const decision = document.getElementById("decision");
+  decision.classList.remove("loading");
+  decision.innerHTML = `
     <div class="decision-top">
       <div>
         <p class="eyebrow">${escapeHtml(state.date || "读取中")}</p>
@@ -322,12 +326,12 @@ function renderTiles() {
   const prev = previousThermo(state.date);
   if (!thermo) return "";
   return `<dl class="tiles">
-    ${tile("涨停", show(thermo.limitUp), deltaText(thermo.limitUp, prev?.limitUp, "count"))}
-    ${tile("跌停", show(thermo.limitDown), deltaText(thermo.limitDown, prev?.limitDown, "count", true))}
+    ${tile("涨停", show(thermo.limitUp), deltaText(thermo.limitUp, prev?.limitUp, "count"), "rise")}
+    ${tile("跌停", show(thermo.limitDown), deltaText(thermo.limitDown, prev?.limitDown, "count"), "fall")}
     ${tile("封板率", pct(sealOf(thermo)), deltaText(sealOf(thermo), sealOf(prev), "pct"))}
     ${tile("成交额", thermo.turnover == null ? "—" : `${thermo.turnover} 亿`, deltaText(thermo.turnover, prev?.turnover, "money"))}
-    ${tile("昨涨停溢价", signedPct(thermo.limitPremium), deltaText(thermo.limitPremium, prev?.limitPremium, "rate"))}
-    ${tile("昨连板溢价", signedPct(thermo.boardPremium), deltaText(thermo.boardPremium, prev?.boardPremium, "rate"))}
+    ${tile("昨涨停溢价", signedPct(thermo.limitPremium), deltaText(thermo.limitPremium, prev?.limitPremium, "rate"), signTone(thermo.limitPremium))}
+    ${tile("昨连板溢价", signedPct(thermo.boardPremium), deltaText(thermo.boardPremium, prev?.boardPremium, "rate"), signTone(thermo.boardPremium))}
     ${tile("连板", show(thermo.boardCount), deltaText(thermo.boardCount, prev?.boardCount, "count"))}
     ${tile("最高板", thermo.highest == null ? "—" : `${thermo.highest} 板`, deltaText(thermo.highest, prev?.highest, "count"))}
   </dl>`;
@@ -429,11 +433,13 @@ function sentimentPanel(groups) {
     ["连板", show(thermo?.boardCount), show(prev?.boardCount)],
     ["最高板", `${show(thermo?.highest)} ${show(thermo?.highestName)}`, `${show(prev?.highest)} ${show(prev?.highestName)}`],
   ];
+  const signedLabels = new Set(["昨涨停溢价", "昨连板溢价"]);
   const body = rows
-    .map(
-      ([label, today, yesterday]) =>
-        `<tr><td>${escapeHtml(label)}</td><td class="num">${escapeHtml(today)}</td><td class="num">${escapeHtml(yesterday)}</td></tr>`,
-    )
+    .map(([label, today, yesterday]) => {
+      const todayTone = signedLabels.has(label) ? signTone(label === "昨涨停溢价" ? thermo?.limitPremium : thermo?.boardPremium) : "";
+      const prevTone = signedLabels.has(label) ? signTone(label === "昨涨停溢价" ? prev?.limitPremium : prev?.boardPremium) : "";
+      return `<tr><td>${escapeHtml(label)}</td><td class="num ${todayTone}">${escapeHtml(today)}</td><td class="num ${prevTone}">${escapeHtml(yesterday)}</td></tr>`;
+    })
     .join("");
   return `<section class="panel"><h3>情绪</h3><p class="caption">数字来自温度计。上一日没有的比较保持 —。</p>
     <table><thead><tr><th>指标</th><th class="num">今日</th><th class="num">上一日</th></tr></thead><tbody>${body}</tbody></table>
@@ -591,7 +597,7 @@ function auctionTable(seats) {
         <td>${escapeHtml(row.slot)}</td>
         <td>${escapeHtml(name)}</td>
         <td class="wrap">${escapeHtml(shortRole(row))}</td>
-        <td class="num">${escapeHtml(signedPct(row.auctionChange))}</td>
+        <td class="num ${signTone(row.auctionChange)}">${escapeHtml(signedPct(row.auctionChange))}</td>
         <td class="num">${escapeHtml(pct(row.ratio))}</td>
         <td class="wrap"><span class="status ${screenTone(seatScreen(row))}">${escapeHtml(screenLabel(seatScreen(row)))}</span></td>
         <td class="num">${escapeHtml(pct(num(row.position), 0))}</td>
@@ -620,10 +626,83 @@ function nextDayPanel(groups) {
 
 function renderOverview() {
   if (!state.day?.day) {
-    return `${renderTiles()}<section class="panel empty"><h3>这一天只有温度计历史</h3><p>阶段、仓位上限和上面的数字都来自温度计。连板、竞价、总览和龙虎榜正文待补录，没有补造。</p></section>`;
+    return `${renderTiles()}<section class="panel empty"><p class="empty-kicker">待补录</p><h3>这一天只有温度计历史</h3><p>阶段、仓位上限和上面的数字都来自温度计。连板、竞价、总览和龙虎榜正文待补录，没有补造。</p></section>`;
   }
   const groups = groupedOverview();
   return `${renderTiles()}${conclusionPanel(groups)}${sentimentPanel(groups)}${treePanel(groups)}${ladderThemePanel(groups)}${candidatesPanel(groups)}${nextDayPanel(groups)}`;
+}
+
+function chartPath(points) {
+  return points.map((point, index) => `${index ? "L" : "M"}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+}
+
+function thermoChart(rows, selected) {
+  if (!rows.length) {
+    return `<section class="panel empty chart-panel"><p class="empty-kicker">待补录</p><h3>温度计历史还没有</h3><p>没有历史数字，走势图不画。缺的数据保持待补录。</p></section>`;
+  }
+  const width = 920;
+  const height = 248;
+  const pad = { left: 40, right: 18, top: 18, bottom: 32 };
+  const values = rows.flatMap((row) => [num(row.limitUp), num(row.limitDown)]).filter((value) => value !== null);
+  if (values.length < 2) {
+    return `<section class="panel empty chart-panel"><p class="empty-kicker">待补录</p><h3>走势还画不出来</h3><p>涨停或跌停的历史不足。缺的数字保持原样，不补造。</p></section>`;
+  }
+  const max = Math.max(10, ...values);
+  const innerW = width - pad.left - pad.right;
+  const innerH = height - pad.top - pad.bottom;
+  const xOf = (index) => pad.left + (rows.length === 1 ? innerW / 2 : (index / (rows.length - 1)) * innerW);
+  const yOf = (value) => pad.top + innerH - (value / max) * innerH;
+  const series = (key) =>
+    rows
+      .map((row, index) => {
+        const value = num(row[key]);
+        if (value === null) return null;
+        return { x: xOf(index), y: yOf(value), date: row.date, value };
+      })
+      .filter(Boolean);
+  const up = series("limitUp");
+  const down = series("limitDown");
+  const selectedIndex = rows.findIndex((row) => row.date === selected);
+  const selectedRow = selectedIndex >= 0 ? rows[selectedIndex] : null;
+  const selectedNote = selectedRow
+    ? `当前日 ${selectedRow.date}：涨停 ${show(selectedRow.limitUp)}，跌停 ${show(selectedRow.limitDown)}。`
+    : "";
+  const ticks = [0, 0.5, 1].map((ratio) => {
+    const value = Math.round(max * ratio);
+    const y = yOf(value);
+    return `<line class="grid" x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}"></line><text class="axis" x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end">${value}</text>`;
+  });
+  const labelIndexes = [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1, selectedIndex].filter((index) => index >= 0))];
+  const labels = labelIndexes
+    .map((index) => `<text class="axis" x="${xOf(index).toFixed(1)}" y="${height - 8}" text-anchor="middle">${escapeHtml(rows[index].date.slice(5))}</text>`)
+    .join("");
+  const mark =
+    selectedIndex >= 0
+      ? `<line class="mark" x1="${xOf(selectedIndex).toFixed(1)}" y1="${pad.top}" x2="${xOf(selectedIndex).toFixed(1)}" y2="${pad.top + innerH}"></line>`
+      : "";
+  const dots = (points, klass) =>
+    points
+      .filter((point) => point.date === selected)
+      .map((point) => `<circle class="${klass}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3.5"><title>${escapeHtml(point.date)} ${point.value}</title></circle>`)
+      .join("");
+  return `<section class="panel chart-panel">
+    <div class="chart-head">
+      <div>
+        <h3>涨停与跌停走势</h3>
+        <p class="caption">从 ${escapeHtml(rows[0].date)} 到 ${escapeHtml(rows[rows.length - 1].date)}。红线是涨停家数，绿线是跌停家数。竖线标出当前交易日。${escapeHtml(selectedNote)}纵轴按已保存的最大家数绘制，不改数字。</p>
+      </div>
+      <div class="legend"><span class="rise"><i></i>涨停</span><span class="fall"><i></i>跌停</span></div>
+    </div>
+    <svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="涨停与跌停历史走势">
+      ${ticks.join("")}
+      ${mark}
+      <path class="line-up" d="${chartPath(up)}"></path>
+      <path class="line-down" d="${chartPath(down)}"></path>
+      ${dots(up, "dot-up")}
+      ${dots(down, "dot-down")}
+      ${labels}
+    </svg>
+  </section>`;
 }
 
 function renderThermo() {
@@ -632,31 +711,34 @@ function renderThermo() {
     .map((row) => {
       return `<tr class="${row.date === state.date ? "selected" : ""}">
         <td>${escapeHtml(row.date)}</td>
-        <td>${escapeHtml(row.turnover)}</td>
-        <td>${escapeHtml(row.limitUp)}</td>
-        <td>${escapeHtml(row.touch)}</td>
-        <td>${escapeHtml(brokenOf(row))}</td>
-        <td>${pct(sealOf(row))}</td>
-        <td>${escapeHtml(row.limitDown)}</td>
-        <td>${signedPct(row.limitPremium)}</td>
-        <td>${signedPct(row.boardPremium)}</td>
-        <td>${escapeHtml(row.boardCount)}</td>
-        <td>${escapeHtml(row.highest)}</td>
-        <td>${escapeHtml(row.highestName)}</td>
-        <td>${escapeHtml(row.nuke)}</td>
+        <td class="num">${escapeHtml(show(row.turnover))}</td>
+        <td class="num">${escapeHtml(show(row.limitUp))}</td>
+        <td class="num">${escapeHtml(show(row.touch))}</td>
+        <td class="num">${escapeHtml(show(brokenOf(row)))}</td>
+        <td class="num">${pct(sealOf(row))}</td>
+        <td class="num">${escapeHtml(show(row.limitDown))}</td>
+        <td class="num ${signTone(row.limitPremium)}">${signedPct(row.limitPremium)}</td>
+        <td class="num ${signTone(row.boardPremium)}">${signedPct(row.boardPremium)}</td>
+        <td class="num">${escapeHtml(show(row.boardCount))}</td>
+        <td class="num">${escapeHtml(show(row.highest))}</td>
+        <td>${escapeHtml(show(row.highestName))}</td>
+        <td>${escapeHtml(show(row.nuke))}</td>
         <td>${escapeHtml(STAGE_PLAIN[row.stage] || row.stage)}</td>
-        <td>${pct(capOf(row), 0)}</td>
+        <td class="num">${pct(capOf(row), 0)}</td>
       </tr>`;
     })
     .join("");
-  return `${renderTiles()}<section class="panel">
+  const table = rows.length
+    ? `<section class="panel">
     <h3>市场情绪温度计</h3>
-    <p class="caption">从 2026-10-28 起连续保留。炸板、封板率、仓位上限按公式显示。</p>
-    <div class="table-wrap"><table>
+    <p class="caption">从 2026-10-28 起连续保留。炸板、封板率、仓位上限按公式显示。正数和上涨用红色，负数和下跌用绿色。</p>
+    <div class="table-wrap"><table class="thermo-table">
       <thead><tr>${["日期", "成交额", "涨停", "触及", "炸板", "封板率", "跌停", "昨涨停溢价", "昨连板溢价", "连板", "最高板", "最高标的", "大面", "阶段", "仓位上限"].map((h) => `<th>${h}</th>`).join("")}</tr></thead>
       <tbody>${body}</tbody>
     </table></div>
-  </section>`;
+  </section>`
+    : `<section class="panel empty"><p class="empty-kicker">待补录</p><h3>温度计表格还没有</h3><p>历史行待补录。没有的数字不补造。</p></section>`;
+  return `${renderTiles()}${thermoChart(rows, state.date)}${table}`;
 }
 
 function renderLadder() {
@@ -705,7 +787,7 @@ function renderDragon() {
 }
 
 function renderMissing(name) {
-  return `<section class="panel empty"><h3>${escapeHtml(name)}待补录</h3><p>这一天只有温度计历史。正文没有补造。</p></section>`;
+  return `<section class="panel empty"><p class="empty-kicker">待补录</p><h3>${escapeHtml(name)}待补录</h3><p>这一天只有温度计历史。正文没有补造。</p></section>`;
 }
 
 function renderPanel() {
@@ -716,13 +798,21 @@ function renderPanel() {
   return renderOverview();
 }
 
+const TAB_ICONS = {
+  overview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2.2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
+  thermo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.2V6.2a2 2 0 1 1 4 0v7a3.4 3.4 0 1 1-4 0z"/><path d="M12 8.2v6.2"/><circle cx="12" cy="16.4" r="1.3" class="icon-dot"/></svg>',
+  ladder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 18.5h4v-4h4v-4h4v-4h3"/><path d="M4.5 18.5v-3"/></svg>',
+  auction: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5h16"/><path d="M7 16.5a5 5 0 0 1 10 0"/><path d="M12 6.2v2.2M6.4 8.4l1.4 1.4M17.6 8.4l-1.4 1.4"/><path d="M8 19.2h8"/></svg>',
+  dragon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5h15"/><path d="M5.5 19.5v-5.2h4.2v5.2"/><path d="M9.7 19.5V8.2h4.6v11.3"/><path d="M14.3 19.5v-7.4h4.2v7.4"/><path d="M12 5.2l.7 1.5 1.6.2-1.2 1.1.3 1.6L12 8.8l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" class="icon-dot"/></svg>',
+};
+
 function renderTabs() {
   const nav = document.getElementById("tabs");
   nav.innerHTML = "";
   for (const [id, label] of TABS) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = label;
+    button.innerHTML = `${TAB_ICONS[id] || ""}<span>${escapeHtml(label)}</span>`;
     button.className = state.tab === id ? "active" : "";
     button.addEventListener("click", () => {
       state.tab = id;
@@ -760,14 +850,7 @@ function render(options = {}) {
   const table = document.querySelector(".table-wrap");
   const tableY = keepScroll && table ? table.scrollTop : 0;
   const opened = keepScroll ? openKeys() : [];
-  const select = document.getElementById("trade-date");
-  const dates = [...(state.book?.dates ?? [])].reverse();
-  select.innerHTML = dates
-    .map((item) => {
-      const suffix = state.book.dayDates.includes(item) ? "" : " · 仅温度计";
-      return `<option value="${item}" ${item === state.date ? "selected" : ""}>${item}${suffix}</option>`;
-    })
-    .join("");
+  renderCalendar();
   renderDecision();
   renderTabs();
   document.getElementById("panel").innerHTML = renderPanel();
@@ -782,8 +865,80 @@ function render(options = {}) {
   if (nextTable) nextTable.scrollTop = tableY;
 }
 
-document.getElementById("trade-date").addEventListener("change", (event) => {
-  refresh(event.target.value).catch(showError);
+function monthKey(date) {
+  return String(date || "").slice(0, 7);
+}
+
+function shiftMonth(month, delta) {
+  const [year, mon] = month.split("-").map(Number);
+  const next = new Date(Date.UTC(year, mon - 1 + delta, 1));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function renderCalendar() {
+  const root = document.getElementById("trade-date");
+  if (!root) return;
+  const dates = [...(state.book?.dates ?? [])].sort();
+  const available = new Set(dates);
+  const full = new Set(state.book?.dayDates ?? []);
+  if (!state.calendarMonth) {
+    state.calendarMonth = monthKey(state.date || dates[dates.length - 1] || "");
+  }
+  const month = state.calendarMonth;
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    root.innerHTML = "";
+    return;
+  }
+  const [year, mon] = month.split("-").map(Number);
+  const startWeekday = (new Date(Date.UTC(year, mon - 1, 1)).getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(year, mon, 0)).getUTCDate();
+  const minMonth = dates.length ? monthKey(dates[0]) : month;
+  const maxMonth = dates.length ? monthKey(dates[dates.length - 1]) : month;
+  const cells = [];
+  for (let i = 0; i < startWeekday; i += 1) cells.push('<span class="cal-empty"></span>');
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const iso = `${month}-${String(day).padStart(2, "0")}`;
+    const has = available.has(iso);
+    const isFull = full.has(iso);
+    const selected = iso === state.date;
+    const classes = ["cal-day"];
+    if (!has) classes.push("off");
+    else classes.push(isFull ? "full" : "thermo");
+    if (selected) classes.push("selected");
+    const title = !has ? `${iso} 无复盘` : isFull ? `${iso} 完整复盘` : `${iso} 仅温度计`;
+    if (has) {
+      cells.push(`<button type="button" class="${classes.join(" ")}" data-date="${iso}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${selected ? "true" : "false"}">${day}</button>`);
+    } else {
+      cells.push(`<span class="${classes.join(" ")}" title="${escapeHtml(title)}">${day}</span>`);
+    }
+  }
+  const kind = state.date && available.has(state.date) && !full.has(state.date) ? " · 仅温度计" : "";
+  root.innerHTML = `
+    <p class="cal-current">${escapeHtml(state.date || "—")}${kind}</p>
+    <div class="cal-head">
+      <button type="button" class="cal-nav" data-shift="-1" ${month <= minMonth ? "disabled" : ""} aria-label="上个月">‹</button>
+      <strong>${year}年${mon}月</strong>
+      <button type="button" class="cal-nav" data-shift="1" ${month >= maxMonth ? "disabled" : ""} aria-label="下个月">›</button>
+    </div>
+    <div class="cal-week" aria-hidden="true">${["一", "二", "三", "四", "五", "六", "日"].map((name) => `<span>${name}</span>`).join("")}</div>
+    <div class="cal-grid">${cells.join("")}</div>
+    <p class="cal-legend"><i class="full"></i>完整复盘<i class="thermo"></i>仅温度计</p>
+  `;
+}
+
+document.getElementById("trade-date").addEventListener("click", (event) => {
+  const nav = event.target.closest("[data-shift]");
+  if (nav && !nav.disabled) {
+    state.calendarMonth = shiftMonth(state.calendarMonth, Number(nav.dataset.shift));
+    renderCalendar();
+    return;
+  }
+  const day = event.target.closest("[data-date]");
+  if (!day) return;
+  const next = day.dataset.date;
+  if (!next || next === state.date) return;
+  state.calendarMonth = monthKey(next);
+  refresh(next).catch(showError);
 });
 
 document.getElementById("export-btn").addEventListener("click", async () => {
