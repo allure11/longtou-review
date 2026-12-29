@@ -848,7 +848,7 @@ function render(options = {}) {
   const keepScroll = Boolean(options.keepScroll);
   const pageY = keepScroll ? window.scrollY : 0;
   const table = document.querySelector(".table-wrap");
-  const tableY = keepScroll && table ? table.scrollTop : 0;
+  const tableY = keepScroll && table ? table.scrollTop : null;
   const opened = keepScroll ? openKeys() : [];
   renderCalendar();
   renderDecision();
@@ -862,7 +862,9 @@ function render(options = {}) {
   restoreOpen(opened);
   window.scrollTo(0, pageY);
   const nextTable = document.querySelector(".table-wrap");
-  if (nextTable) nextTable.scrollTop = tableY;
+  if (nextTable) {
+    nextTable.scrollTop = tableY === null ? nextTable.scrollHeight : tableY;
+  }
 }
 
 function monthKey(date) {
