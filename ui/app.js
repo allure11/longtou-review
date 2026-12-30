@@ -773,6 +773,7 @@ const DRAGON_VIEWS = [
   ["seats", "席位榜"],
   ["stocks", "个股榜 TOP"],
   ["quality", "成色拆解"],
+  ["aliases", "游资对照表"],
 ];
 const DRAGON_KINDS = [
   ["all", "全部"],
@@ -783,6 +784,23 @@ const DRAGON_KINDS = [
 
 function seatKind(value) {
   return SEAT_KIND_LABEL[value] ? value : "other";
+}
+
+// 展示层映射：原始营业部名 → 知名游资称呼。存储数据不改。
+function seatInfo(name, storedKind) {
+  if (window.SeatAliases) return window.SeatAliases.resolveSeat(name, storedKind);
+  const raw = String(name ?? "");
+  return { raw, alias: raw, group: raw, kind: seatKind(storedKind), matched: false };
+}
+
+function seatTitleAttr(info) {
+  const title = window.SeatAliases ? window.SeatAliases.seatTitle(info) : info.raw;
+  return title ? ` title="${escapeHtml(title).replaceAll('"', "&quot;")}"` : "";
+}
+
+function seatSearchHit(name, storedKind) {
+  const info = seatInfo(name, storedKind);
+  return matchesQuery(info.raw) || matchesQuery(info.alias) || matchesQuery(info.group);
 }
 
 function boardOf(day) {
@@ -799,14 +817,35 @@ function hasDragonBoard(day) {
 }
 
 // 只写了个股榜时，按席位名反向聚合成席位榜。
+// 席位榜：同一知名游资名下的多个营业部合并成一行；未命中的营业部按原始全名各自成行。
+function mergeSeatsByAlias(seats) {
+  const map = new Map();
+  for (const seat of seats) {
+    if (!seat || !seat.name) continue;
+    const info = seatInfo(seat.name, seat.kind);
+    if (!map.has(info.group)) map.set(info.group, { name: info.alias, kind: info.kind, info, rawNames: [], trades: [] });
+    const group = map.get(info.group);
+    if (!group.rawNames.includes(seat.name)) group.rawNames.push(seat.name);
+    for (const trade of Array.isArray(seat.trades) ? seat.trades : []) {
+      if (!trade) continue;
+      group.trades.push({ ...trade, branch: trade.branch || seat.name });
+    }
+  }
+  return [...map.values()];
+}
+
 function boardSeats(board) {
-  if (!board.derived) return board.seats;
+  if (!board.derived) return mergeSeatsByAlias(board.seats);
   const map = new Map();
   for (const stock of board.stocks) {
     for (const seat of Array.isArray(stock.seats) ? stock.seats : []) {
       if (!seat || !seat.name) continue;
-      if (!map.has(seat.name)) map.set(seat.name, { name: seat.name, kind: seat.kind, trades: [] });
-      map.get(seat.name).trades.push({
+      const info = seatInfo(seat.name, seat.kind);
+      if (!map.has(info.group)) map.set(info.group, { name: info.alias, kind: info.kind, info, rawNames: [], trades: [] });
+      const group = map.get(info.group);
+      if (!group.rawNames.includes(seat.name)) group.rawNames.push(seat.name);
+      group.trades.push({
+        branch: seat.name,
         stock: stock.name,
         code: stock.code,
         net: seat.net,
@@ -826,7 +865,7 @@ function boardStocks(board) {
       if (!trade || !trade.stock) continue;
       const key = trade.code || trade.stock;
       if (!map.has(key)) map.set(key, { rank: null, name: trade.stock, code: trade.code, changePct: null, seats: [] });
-      map.get(key).seats.push({ name: seat.name, kind: seat.kind, net: trade.net, isThreeDay: Boolean(trade.isThreeDay) });
+      map.get(key).seats.push({ name: trade.branch || seat.name, kind: seat.kind, net: trade.net, isThreeDay: Boolean(trade.isThreeDay) });
     }
   }
   return [...map.values()];
@@ -909,6 +948,16 @@ function dragonSummary(board) {
 function dragonToolbar(view) {
   const seg = DRAGON_VIEWS.map(([id, label]) => `<button type="button" role="tab" data-dragon-view="${id}" aria-selected="${view === id ? "true" : "false"}" class="${view === id ? "active" : ""}">${label}</button>`).join("");
   if (view === "quality") return `<div class="board-toolbar"><div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div></div>`;
+  if (view === "aliases") {
+    const kinds = DRAGON_KINDS.map(([id, label]) => `<button type="button" data-dragon-kind="${id}" aria-pressed="${state.dragonKind === id ? "true" : "false"}" class="${state.dragonKind === id ? "active" : ""}">${label}</button>`).join("");
+    return `<div class="board-toolbar">
+    <div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>
+    <div class="board-filters">
+      <div class="seg kinds" role="group" aria-label="席位类型">${kinds}</div>
+      <input id="dragon-search" class="board-search" type="search" placeholder="搜索游资称呼或营业部" value="${escapeHtml(state.dragonQuery).replaceAll('"', "&quot;")}" aria-label="搜索游资称呼或营业部" />
+    </div>
+  </div>`;
+  }
   const kinds = DRAGON_KINDS.map(([id, label]) => `<button type="button" data-dragon-kind="${id}" aria-pressed="${state.dragonKind === id ? "true" : "false"}" class="${state.dragonKind === id ? "active" : ""}">${label}</button>`).join("");
   return `<div class="board-toolbar">
     <div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>
@@ -940,16 +989,26 @@ function renderSeatBoard(board) {
   for (const seat of seats) {
     if (!kindAllowed(seat.kind)) continue;
     const trades = Array.isArray(seat.trades) ? seat.trades : [];
-    const seatHit = matchesQuery(seat.name);
+    const rawNames = Array.isArray(seat.rawNames) && seat.rawNames.length ? seat.rawNames : [seat.name];
+    const seatHit = matchesQuery(seat.name) || rawNames.some((raw) => seatSearchHit(raw, seat.kind));
     const shown = seatHit ? trades : trades.filter((trade) => matchesQuery(trade.stock) || matchesQuery(trade.code));
     if (query && !seatHit && !shown.length) continue;
     const nets = trades.map((trade) => netNumber(trade.net)).filter((n) => n !== null);
     const total = nets.length ? nets.reduce((sum, n) => sum + n, 0) : null;
     const chips = shown
-      .map((trade) => `<span class="trade-chip"><span class="trade-stock">${escapeHtml(trade.stock)}</span>${threeDayTag(trade.isThreeDay)}<span class="trade-net ${netTone(trade.net)}">${escapeHtml(formatNet(trade.net, false))}</span></span>`)
+      .map((trade) => {
+        const branch = trade.branch || rawNames[0];
+        const info = seatInfo(branch, seat.kind);
+        const branchTitle = rawNames.length > 1 || info.alias !== info.raw ? ` title="${escapeHtml(`营业部：${branch}`).replaceAll('"', "&quot;")}"` : "";
+        return `<span class="trade-chip"${branchTitle}><span class="trade-stock">${escapeHtml(trade.stock)}</span>${threeDayTag(trade.isThreeDay)}<span class="trade-net ${netTone(trade.net)}">${escapeHtml(formatNet(trade.net, false))}</span></span>`;
+      })
       .join("");
+    const headInfo = seat.info || seatInfo(rawNames[0], seat.kind);
+    const branchCount = rawNames.filter((raw) => raw !== seat.name).length;
+    const merged = branchCount > 1 ? `<span class="seat-branches">${branchCount} 个营业部合并</span>` : "";
+    const nameTitle = headInfo.matched || rawNames.length > 1 ? ` title="${escapeHtml([`原营业部：${rawNames.join("；")}`, headInfo.style ? `风格：${headInfo.style}` : "", headInfo.risk ? `风险：${headInfo.risk}` : ""].filter(Boolean).join("\n")).replaceAll('"', "&quot;")}"` : "";
     rows.push(`<div class="seat-row">
-      <div class="seat-name"><strong>${escapeHtml(seat.name)}</strong>${kindTag(seat.kind)}<span class="seat-total">合计 <b class="${netTone(total)}">${escapeHtml(formatNet(total))}</b> · ${trades.length} 笔</span></div>
+      <div class="seat-name"><strong class="${headInfo.matched ? "alias-name" : "branch-name"}"${nameTitle}>${escapeHtml(seat.name)}</strong>${kindTag(seat.kind)}${merged}<span class="seat-total">合计 <b class="${netTone(total)}">${escapeHtml(formatNet(total))}</b> · ${trades.length} 笔</span></div>
       <div class="seat-trades">${chips || `<span class="muted">—</span>`}</div>
     </div>`);
   }
@@ -965,14 +1024,17 @@ function renderStockBoard(board) {
   stocks.forEach((stock, index) => {
     const seats = Array.isArray(stock.seats) ? stock.seats : [];
     const stockHit = matchesQuery(stock.name) || matchesQuery(stock.code);
-    let shown = seats.filter((seat) => seat && seat.name && kindAllowed(seat.kind));
-    if (query && !stockHit) shown = shown.filter((seat) => matchesQuery(seat.name));
+    let shown = seats.filter((seat) => seat && seat.name && kindAllowed(seatInfo(seat.name, seat.kind).kind));
+    if (query && !stockHit) shown = shown.filter((seat) => seatSearchHit(seat.name, seat.kind));
     if (state.dragonKind !== "all" && !shown.length) return;
     if (query && !stockHit && !shown.length) return;
     const rankLabel = stock.rank === null ? "—" : String(stock.rank ?? index + 1).padStart(2, "0");
     const pctValue = netNumber(stock.changePct);
     const chips = shown
-      .map((seat) => `<span class="trade-chip seat-chip ${seatKind(seat.kind)}"><span class="trade-stock">${escapeHtml(seat.name)}</span>${threeDayTag(seat.isThreeDay)}<span class="trade-net ${netTone(seat.net)}">${escapeHtml(formatNet(seat.net))}</span></span>`)
+      .map((seat) => {
+        const info = seatInfo(seat.name, seat.kind);
+        return `<span class="trade-chip seat-chip ${seatKind(info.kind)}${info.matched ? " mapped" : " unmapped"}"${seatTitleAttr(info)}><span class="trade-stock">${escapeHtml(info.alias)}</span>${threeDayTag(seat.isThreeDay)}<span class="trade-net ${netTone(seat.net)}">${escapeHtml(formatNet(seat.net))}</span></span>`;
+      })
       .join("");
     rows.push(`<div class="stock-row">
       <div class="stock-rank">${rankLabel}</div>
@@ -982,6 +1044,35 @@ function renderStockBoard(board) {
   });
   const legend = `<div class="board-legend"><span><i class="rise"></i>净买入</span><span><i class="fall"></i>净卖出</span><span>席位按榜单原序列出</span>${board.stocks.length ? "" : "<span>由席位榜归并，排名与涨跌幅待补录</span>"}</div>`;
   const body = rows.length ? `<div class="stock-board"><div class="stock-head"><span>排名</span><span>股票名称</span><span>席位（买方 · 卖方）</span></div>${rows.join("")}</div>` : filterEmpty("当前筛选条件下没有个股。换一个类型或清空搜索。");
+  return `${legend}${body}`;
+}
+
+const ALIAS_KIND_LABEL = { youzi: "游资", institution: "机构", quant: "量化", other: "其他/北向" };
+
+function renderAliasTable() {
+  const all = window.SeatAliases ? window.SeatAliases.entries() : [];
+  const query = state.dragonQuery.trim().toLowerCase();
+  const rows = [];
+  for (const entry of all) {
+    if (state.dragonKind !== "all" && entry.kind !== state.dragonKind) continue;
+    const hay = [entry.alias, entry.person, entry.style, entry.risk, ...(entry.names || []), ...entry.seats.map((s) => s.label)].join(" ").toLowerCase();
+    if (query && !hay.includes(query)) continue;
+    const seats = entry.seats
+      .map((s) => `<div class="alias-seat"><span class="alias-role">${escapeHtml(s.role)}</span><span>${escapeHtml(s.label)}</span>${s.note ? `<small>${escapeHtml(s.note)}</small>` : ""}</div>`)
+      .join("");
+    const source = entry.source === "excel" ? "对照表" : "12-29 截图";
+    rows.push(`<tr>
+      <td class="alias-name-cell"><strong>${escapeHtml(entry.alias)}</strong><span class="kind-tag ${entry.kind}">${ALIAS_KIND_LABEL[entry.kind] || "其他"}</span><small>${source}${entry.no ? ` · 第${entry.no}条` : ""}</small></td>
+      <td class="wrap">${escapeHtml(entry.person || "—")}</td>
+      <td class="wrap alias-seats">${seats}</td>
+      <td class="wrap">${escapeHtml(entry.style || "—")}</td>
+      <td>${escapeHtml(entry.risk && entry.risk !== "—" ? entry.risk : "—")}</td>
+    </tr>`);
+  }
+  const legend = `<div class="board-legend"><span>内置 ${all.length} 个称呼：来自你提供的游资营业部对照表，以及 12-29 截图中能和原始营业部对上的席位。</span><span>匹配同时要求券商（含合并更名）和营业部关键词；未收录的营业部在龙虎榜保留全名。</span></div>`;
+  const body = rows.length
+    ? `<div class="table-wrap alias-wrap"><table class="alias-table"><thead><tr><th>游资称呼</th><th>真实姓名/帮派</th><th>对应席位</th><th>操作风格</th><th>风险等级</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : filterEmpty("对照表里没有匹配的游资或营业部。");
   return `${legend}${body}`;
 }
 
@@ -1018,14 +1109,18 @@ function renderDragon() {
   let summary = "";
   if (view === "quality") {
     content = renderDragonQuality(day);
+  } else if (view === "aliases") {
+    content = renderAliasTable();
   } else if (!board) {
     content = renderBoardMissing(view);
   } else {
     summary = dragonSummary(board);
     content = view === "stocks" ? renderStockBoard(board) : renderSeatBoard(board);
   }
-  const caption = board
-    ? `<p class="caption">席位榜看各游资、机构当日买卖了哪些股票；个股榜看每只上榜股票背后的席位。金额为净额。</p>`
+  const caption = view === "aliases"
+    ? `<p class="caption">营业部与知名游资的内置对照。龙虎榜按它显示游资称呼，原始营业部名称仍保留在数据里。</p>`
+    : board
+    ? `<p class="caption">席位榜看各游资、机构当日买卖了哪些股票；个股榜看每只上榜股票背后的席位。金额为净额。知名席位显示游资称呼，悬停可看原营业部；未收录的营业部显示全名。</p>`
     : `<p class="caption">先看结论。营业部明细没取到的，原文里仍写不可确认。</p>`;
   return `<section class="panel dragon-panel"><div class="board-title"><h3>龙虎榜</h3>${caption}</div>${dragonToolbar(view)}${summary}${content}</section>`;
 }

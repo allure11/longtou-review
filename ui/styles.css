@@ -625,3 +625,19 @@ button.cal-day.selected:hover {
   .seat-head, .seat-row { grid-template-columns: 140px minmax(0, 1fr); }
   .stock-head, .stock-row { grid-template-columns: 44px 124px minmax(0, 1fr); }
 }
+
+/* 营业部 → 游资称呼 */
+.seat-name strong.branch-name { white-space: normal; word-break: break-all; font-size: 12.5px; line-height: 1.4; font-weight: 650; }
+.seat-name strong[title], .trade-chip[title] { cursor: help; }
+.seat-branches { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.seat-chip.unmapped .trade-stock { font-weight: 550; color: #3d4654; }
+.alias-wrap { max-height: none; }
+.alias-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.alias-table th, .alias-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.alias-table th { color: var(--muted); font-size: 12px; font-weight: 650; background: #f7f8fa; }
+.alias-name-cell { min-width: 128px; }
+.alias-name-cell strong { display: inline-block; margin-right: 6px; font-size: 14px; }
+.alias-name-cell small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.alias-seat { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; line-height: 1.55; }
+.alias-role { flex: none; font-size: 11px; color: var(--muted); background: #eef2f6; border-radius: 4px; padding: 1px 5px; }
+.alias-seat small { flex-basis: 100%; color: #8a5a00; font-size: 11px; padding-left: 0; }
