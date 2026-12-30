@@ -51,6 +51,15 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;");
 }
 
+function escapeAttr(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 function plain(value) {
   return String(value ?? "")
     .replace(/[★☆]+/g, "")
@@ -947,31 +956,49 @@ function dragonSummary(board) {
 
 function dragonToolbar(view) {
   const seg = DRAGON_VIEWS.map(([id, label]) => `<button type="button" role="tab" data-dragon-view="${id}" aria-selected="${view === id ? "true" : "false"}" class="${view === id ? "active" : ""}">${label}</button>`).join("");
-  if (view === "quality") return `<div class="board-toolbar"><div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div></div>`;
-  if (view === "aliases") {
-    const kinds = DRAGON_KINDS.map(([id, label]) => `<button type="button" data-dragon-kind="${id}" aria-pressed="${state.dragonKind === id ? "true" : "false"}" class="${state.dragonKind === id ? "active" : ""}">${label}</button>`).join("");
-    return `<div class="board-toolbar">
-    <div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>
-    <div class="board-filters">
-      <div class="seg kinds" role="group" aria-label="席位类型">${kinds}</div>
-      <input id="dragon-search" class="board-search" type="search" placeholder="搜索游资称呼或营业部" value="${escapeHtml(state.dragonQuery).replaceAll('"', "&quot;")}" aria-label="搜索游资称呼或营业部" />
-    </div>
-  </div>`;
-  }
+  const views = `<div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>`;
+  if (view === "quality") return `<div class="board-toolbar">${views}</div>`;
   const kinds = DRAGON_KINDS.map(([id, label]) => `<button type="button" data-dragon-kind="${id}" aria-pressed="${state.dragonKind === id ? "true" : "false"}" class="${state.dragonKind === id ? "active" : ""}">${label}</button>`).join("");
+  const placeholder = view === "aliases" ? "搜索游资称呼或营业部" : "搜索股票或席位";
+  const query = state.dragonQuery ?? "";
   return `<div class="board-toolbar">
-    <div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>
+    ${views}
     <div class="board-filters">
       <div class="seg kinds" role="group" aria-label="席位类型">${kinds}</div>
-      <input id="dragon-search" class="board-search" type="search" placeholder="搜索股票或席位" value="${escapeHtml(state.dragonQuery).replaceAll('"', "&quot;")}" aria-label="搜索股票或席位" />
+      <div class="board-search-wrap">
+        <input id="dragon-search" class="board-search" type="text" placeholder="${placeholder}" value="${escapeAttr(query)}" aria-label="${placeholder}" aria-controls="dragon-results" autocomplete="off" spellcheck="false" title="多个关键词用空格分隔；按 Esc 清空" />
+        <button type="button" class="search-clear" aria-label="清空搜索" title="清空搜索（Esc）"${query ? "" : " hidden"}>×</button>
+      </div>
     </div>
   </div>`;
+}
+
+function dragonQueryTerms() {
+  const terms = String(state.dragonQuery ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.length > 1 ? terms : [];
 }
 
 function matchesQuery(text) {
   const query = state.dragonQuery.trim().toLowerCase();
   if (!query) return true;
-  return String(text ?? "").toLowerCase().includes(query);
+  const value = String(text ?? "").toLowerCase();
+  const terms = dragonQueryTerms();
+  if (terms.length) return terms.every((term) => value.includes(term));
+  return value.includes(query);
+}
+
+function termHit(term, values) {
+  return values.some((value) => String(value ?? "").toLowerCase().includes(term));
+}
+
+function seatSearchValues(name, storedKind) {
+  const info = seatInfo(name, storedKind);
+  return [info.raw, info.alias, info.group];
+}
+
+function dragonMatchCount(count, unit) {
+  if (!state.dragonQuery.trim() && state.dragonKind === "all") return "";
+  return `<span class="dragon-match-count" role="status" aria-live="polite">匹配 ${count} ${unit}</span>`;
 }
 
 function kindAllowed(kind) {
@@ -990,8 +1017,17 @@ function renderSeatBoard(board) {
     if (!kindAllowed(seat.kind)) continue;
     const trades = Array.isArray(seat.trades) ? seat.trades : [];
     const rawNames = Array.isArray(seat.rawNames) && seat.rawNames.length ? seat.rawNames : [seat.name];
-    const seatHit = matchesQuery(seat.name) || rawNames.some((raw) => seatSearchHit(raw, seat.kind));
-    const shown = seatHit ? trades : trades.filter((trade) => matchesQuery(trade.stock) || matchesQuery(trade.code));
+    const terms = dragonQueryTerms();
+    let seatHit;
+    let shown;
+    if (terms.length) {
+      const seatValues = [seat.name, ...rawNames.flatMap((raw) => seatSearchValues(raw, seat.kind))];
+      seatHit = terms.every((term) => termHit(term, seatValues));
+      shown = seatHit ? trades : trades.filter((trade) => terms.every((term) => termHit(term, seatValues) || termHit(term, [trade.stock, trade.code])));
+    } else {
+      seatHit = matchesQuery(seat.name) || rawNames.some((raw) => seatSearchHit(raw, seat.kind));
+      shown = seatHit ? trades : trades.filter((trade) => matchesQuery(trade.stock) || matchesQuery(trade.code));
+    }
     if (query && !seatHit && !shown.length) continue;
     const nets = trades.map((trade) => netNumber(trade.net)).filter((n) => n !== null);
     const total = nets.length ? nets.reduce((sum, n) => sum + n, 0) : null;
@@ -1012,7 +1048,7 @@ function renderSeatBoard(board) {
       <div class="seat-trades">${chips || `<span class="muted">—</span>`}</div>
     </div>`);
   }
-  const legend = `<div class="board-legend"><span><i class="rise"></i>净流入</span><span><i class="fall"></i>净流出</span><span><span class="three-day">(三日)</span>三日榜</span>${board.derived ? "<span>席位由个股榜归并</span>" : ""}</div>`;
+  const legend = `<div class="board-legend"><span><i class="rise"></i>净流入</span><span><i class="fall"></i>净流出</span><span><span class="three-day">(三日)</span>三日榜</span>${board.derived ? "<span>席位由个股榜归并</span>" : ""}${dragonMatchCount(rows.length, "个席位")}</div>`;
   const body = rows.length ? `<div class="seat-board"><div class="seat-head"><span>席位</span><span>当日买卖个股（含金额）</span></div>${rows.join("")}</div>` : filterEmpty("当前筛选条件下没有席位。换一个类型或清空搜索。");
   return `${legend}${body}`;
 }
@@ -1023,9 +1059,15 @@ function renderStockBoard(board) {
   const rows = [];
   stocks.forEach((stock, index) => {
     const seats = Array.isArray(stock.seats) ? stock.seats : [];
+    const terms = dragonQueryTerms();
     const stockHit = matchesQuery(stock.name) || matchesQuery(stock.code);
     let shown = seats.filter((seat) => seat && seat.name && kindAllowed(seatInfo(seat.name, seat.kind).kind));
-    if (query && !stockHit) shown = shown.filter((seat) => seatSearchHit(seat.name, seat.kind));
+    if (terms.length && !stockHit) {
+      shown = shown.filter((seat) => {
+        const values = seatSearchValues(seat.name, seat.kind);
+        return terms.every((term) => termHit(term, [stock.name, stock.code]) || termHit(term, values));
+      });
+    } else if (query && !stockHit) shown = shown.filter((seat) => seatSearchHit(seat.name, seat.kind));
     if (state.dragonKind !== "all" && !shown.length) return;
     if (query && !stockHit && !shown.length) return;
     const rankLabel = stock.rank === null ? "—" : String(stock.rank ?? index + 1).padStart(2, "0");
@@ -1042,7 +1084,7 @@ function renderStockBoard(board) {
       <div class="stock-seats">${chips || `<span class="muted">—</span>`}</div>
     </div>`);
   });
-  const legend = `<div class="board-legend"><span><i class="rise"></i>净买入</span><span><i class="fall"></i>净卖出</span><span>席位按榜单原序列出</span>${board.stocks.length ? "" : "<span>由席位榜归并，排名与涨跌幅待补录</span>"}</div>`;
+  const legend = `<div class="board-legend"><span><i class="rise"></i>净买入</span><span><i class="fall"></i>净卖出</span><span>席位按榜单原序列出</span>${board.stocks.length ? "" : "<span>由席位榜归并，排名与涨跌幅待补录</span>"}${dragonMatchCount(rows.length, "只")}</div>`;
   const body = rows.length ? `<div class="stock-board"><div class="stock-head"><span>排名</span><span>股票名称</span><span>席位（买方 · 卖方）</span></div>${rows.join("")}</div>` : filterEmpty("当前筛选条件下没有个股。换一个类型或清空搜索。");
   return `${legend}${body}`;
 }
@@ -1056,7 +1098,7 @@ function renderAliasTable() {
   for (const entry of all) {
     if (state.dragonKind !== "all" && entry.kind !== state.dragonKind) continue;
     const hay = [entry.alias, entry.person, entry.style, entry.risk, ...(entry.names || []), ...entry.seats.map((s) => s.label)].join(" ").toLowerCase();
-    if (query && !hay.includes(query)) continue;
+    if (query && !matchesQuery(hay)) continue;
     const seats = entry.seats
       .map((s) => `<div class="alias-seat"><span class="alias-role">${escapeHtml(s.role)}</span><span>${escapeHtml(s.label)}</span>${s.note ? `<small>${escapeHtml(s.note)}</small>` : ""}</div>`)
       .join("");
@@ -1069,7 +1111,7 @@ function renderAliasTable() {
       <td>${escapeHtml(entry.risk && entry.risk !== "—" ? entry.risk : "—")}</td>
     </tr>`);
   }
-  const legend = `<div class="board-legend"><span>内置 ${all.length} 个称呼：来自你提供的游资营业部对照表，以及 12-29 截图中能和原始营业部对上的席位。</span><span>匹配同时要求券商（含合并更名）和营业部关键词；未收录的营业部在龙虎榜保留全名。</span></div>`;
+  const legend = `<div class="board-legend"><span>内置 ${all.length} 个称呼：来自你提供的游资营业部对照表，以及 12-29 截图中能和原始营业部对上的席位。</span><span>匹配同时要求券商（含合并更名）和营业部关键词；未收录的营业部在龙虎榜保留全名。</span>${dragonMatchCount(rows.length, "条")}</div>`;
   const body = rows.length
     ? `<div class="table-wrap alias-wrap"><table class="alias-table"><thead><tr><th>游资称呼</th><th>真实姓名/帮派</th><th>对应席位</th><th>操作风格</th><th>风险等级</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
     : filterEmpty("对照表里没有匹配的游资或营业部。");
@@ -1100,7 +1142,7 @@ function renderDragonQuality(day) {
   return `<table><thead><tr><th>检查</th><th>结果</th><th>结论</th></tr></thead><tbody>${body}</tbody></table><details class="original" data-key="dragon-all"><summary>查看原文</summary><div class="original-body"><article><p>${escapeHtml(day.dragonTitle)}</p></article>${original}</div></details>`;
 }
 
-function renderDragon() {
+function dragonResults() {
   const day = state.day?.day;
   if (!day) return renderMissing("龙虎榜");
   const board = boardOf(day);
@@ -1117,12 +1159,52 @@ function renderDragon() {
     summary = dragonSummary(board);
     content = view === "stocks" ? renderStockBoard(board) : renderSeatBoard(board);
   }
+  return `${summary}${content}`;
+}
+
+function dragonCaption(view, board) {
   const caption = view === "aliases"
     ? `<p class="caption">营业部与知名游资的内置对照。龙虎榜按它显示游资称呼，原始营业部名称仍保留在数据里。</p>`
     : board
     ? `<p class="caption">席位榜看各游资、机构当日买卖了哪些股票；个股榜看每只上榜股票背后的席位。金额为净额。知名席位显示游资称呼，悬停可看原营业部；未收录的营业部显示全名。</p>`
     : `<p class="caption">先看结论。营业部明细没取到的，原文里仍写不可确认。</p>`;
-  return `<section class="panel dragon-panel"><div class="board-title"><h3>龙虎榜</h3>${caption}</div>${dragonToolbar(view)}${summary}${content}</section>`;
+  return caption;
+}
+
+function renderDragon() {
+  const day = state.day?.day;
+  if (!day) return renderMissing("龙虎榜");
+  const board = boardOf(day);
+  const view = currentDragonView();
+  const caption = dragonCaption(view, board);
+  return `<section class="panel dragon-panel"><div class="board-title"><h3>龙虎榜</h3>${caption}</div>${dragonToolbar(view)}<div id="dragon-results">${dragonResults()}</div></section>`;
+}
+
+function syncDragonClear() {
+  const input = document.getElementById("dragon-search");
+  const clear = document.querySelector("#panel .search-clear");
+  if (input && clear) clear.hidden = input.value.length === 0;
+}
+
+function updateDragonResults() {
+  const results = document.getElementById("dragon-results");
+  syncDragonClear();
+  if (!results) return;
+  if (dragonComposing) return;
+  const html = dragonResults();
+  const opened = openKeys();
+  const table = results.querySelector(".table-wrap");
+  const scroll = table ? { top: table.scrollTop, left: table.scrollLeft } : null;
+  if (dragonResultsHtml !== html) {
+    results.innerHTML = html;
+    dragonResultsHtml = html;
+    restoreOpen(opened);
+    const next = results.querySelector(".table-wrap");
+    if (next && scroll) {
+      next.scrollTop = scroll.top;
+      next.scrollLeft = scroll.left;
+    }
+  }
 }
 
 function renderMissing(name) {
@@ -1172,6 +1254,22 @@ function restoreOpen(keys) {
   }
 }
 
+let dragonComposing = false;
+let dragonResultsHtml = null;
+let renderedData = null;
+
+function dataSnapshot() {
+  return JSON.stringify([state.date, state.book, state.day]);
+}
+
+function issuesHtml() {
+  const issues = state.day?.issues ?? [];
+  const box = document.getElementById("issues");
+  const list = document.getElementById("issue-list");
+  box.hidden = issues.length === 0;
+  list.innerHTML = issues.map((issue) => `<li class="${issue.level}">${escapeHtml(issue.message)}</li>`).join("");
+}
+
 async function refresh(nextDate) {
   const keepScroll = !nextDate || nextDate === state.date;
   const book = await invoke("book");
@@ -1180,11 +1278,37 @@ async function refresh(nextDate) {
   state.book = book;
   state.date = chosen;
   state.day = day;
-  render({ keepScroll });
+  render({ keepScroll, refresh: true });
 }
 
 function render(options = {}) {
   const keepScroll = Boolean(options.keepScroll);
+  const snapshot = dataSnapshot();
+  if (options.refresh && state.tab === "dragon" && renderedData !== null && renderedData.date === state.date && document.querySelector("#panel .dragon-panel")) {
+    if (renderedData.snapshot === snapshot) return;
+    const input = document.getElementById("dragon-search");
+    const results = document.getElementById("dragon-results");
+    const active = input && results && (document.activeElement === input || dragonComposing);
+    if (active && state.day?.day) {
+      // Keep the current view while the user is typing, even if incoming data changes the default view.
+      if (currentDragonView() !== renderedData.view) {
+        state.dragonView = renderedData.view;
+        state.dragonViewDate = state.date;
+      }
+      renderCalendar();
+      renderDecision();
+      renderTabs();
+      issuesHtml();
+      const caption = document.querySelector("#panel .board-title .caption");
+      if (caption) {
+        const nextCaption = dragonCaption(currentDragonView(), boardOf(state.day.day));
+        if (caption.outerHTML !== nextCaption) caption.outerHTML = nextCaption;
+      }
+      renderedData = { date: state.date, snapshot, view: currentDragonView() };
+      updateDragonResults();
+      return;
+    }
+  }
   const pageY = keepScroll ? window.scrollY : 0;
   const table = document.querySelector(".table-wrap");
   const tableY = keepScroll && table ? table.scrollTop : null;
@@ -1193,12 +1317,11 @@ function render(options = {}) {
   renderCalendar();
   renderDecision();
   renderTabs();
+  dragonComposing = false;
   document.getElementById("panel").innerHTML = renderPanel();
-  const issues = state.day?.issues ?? [];
-  const box = document.getElementById("issues");
-  const list = document.getElementById("issue-list");
-  box.hidden = issues.length === 0;
-  list.innerHTML = issues.map((issue) => `<li class="${issue.level}">${escapeHtml(issue.message)}</li>`).join("");
+  dragonResultsHtml = state.tab === "dragon" && state.day?.day ? dragonResults() : null;
+  renderedData = { date: state.date, snapshot, view: state.tab === "dragon" ? currentDragonView() : "" };
+  issuesHtml();
   restoreOpen(opened);
   restoreDragonSearch(searchFocus);
   window.scrollTo(0, pageY);
@@ -1309,6 +1432,8 @@ refresh()
   .catch(showError);
 
 document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (event.isComposing || dragonComposing || (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)))) return;
   const index = ["1", "2", "3", "4", "5"].indexOf(event.key);
   if (index < 0 || event.metaKey || event.ctrlKey || event.altKey) return;
   state.tab = TABS[index][0];
@@ -1345,6 +1470,10 @@ document.getElementById("panel").addEventListener("click", (event) => {
     render({ keepScroll: true });
     return;
   }
+  if (event.target.closest(".search-clear")) {
+    clearDragonSearch();
+    return;
+  }
   const kind = event.target.closest("[data-dragon-kind]");
   if (kind) {
     state.dragonKind = kind.dataset.dragonKind;
@@ -1352,9 +1481,43 @@ document.getElementById("panel").addEventListener("click", (event) => {
   }
 });
 
-document.getElementById("panel").addEventListener("input", (event) => {
+function clearDragonSearch() {
+  const input = document.getElementById("dragon-search");
+  if (!input) return;
+  input.value = "";
+  state.dragonQuery = "";
+  dragonComposing = false;
+  updateDragonResults();
+  input.focus({ preventScroll: true });
+}
+
+const dragonPanel = document.getElementById("panel");
+dragonPanel.addEventListener("mousedown", (event) => {
+  if (event.target.closest(".search-clear")) event.preventDefault();
+});
+dragonPanel.addEventListener("compositionstart", (event) => {
+  if (event.target && event.target.id === "dragon-search") dragonComposing = true;
+});
+dragonPanel.addEventListener("input", (event) => {
   if (event.target && event.target.id === "dragon-search") {
+    syncDragonClear();
+    if (event.isComposing || dragonComposing) return;
     state.dragonQuery = event.target.value;
-    render({ keepScroll: true });
+    updateDragonResults();
   }
+});
+dragonPanel.addEventListener("compositionend", (event) => {
+  if (event.target && event.target.id === "dragon-search") {
+    dragonComposing = false;
+    state.dragonQuery = event.target.value;
+    updateDragonResults();
+  }
+});
+dragonPanel.addEventListener("keydown", (event) => {
+  if (!event.target || event.target.id !== "dragon-search") return;
+  if (event.key !== "Escape" && event.key !== "Esc") return;
+  if (event.isComposing || dragonComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  event.stopPropagation();
+  clearDragonSearch();
 });
