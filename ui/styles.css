@@ -460,3 +460,168 @@ button.cal-day.selected:hover {
 .export { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .date-label { display: flex; align-items: center; gap: 6px; }
 .date-label svg { width: 14px; height: 14px; }
+
+/* 龙虎榜：席位榜 / 个股榜 / 成色拆解 */
+.board-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.board-title .caption { margin: 0; }
+.board-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 10px; }
+.seg { display: inline-flex; padding: 2px; background: #eef2f6; border-radius: 8px; gap: 2px; }
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(18, 24, 32, 0.08); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.board-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg.kinds button { padding: 4px 10px; font-size: 12px; }
+.board-search {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  width: 168px;
+  background: #fff;
+  color: var(--ink);
+}
+.board-search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.board-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.board-stat {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fafbfc;
+  min-width: 0;
+}
+.board-stat span { display: block; color: var(--muted); font-size: 12px; font-weight: 650; }
+.board-stat b {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-stat b.rise { color: var(--rise); }
+.board-stat b.fall { color: var(--fall); }
+.board-stat b.flat { color: var(--muted); }
+.board-stat small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-legend { display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: 12px; margin: 0 0 6px; flex-wrap: wrap; }
+.board-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.board-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.board-legend i.rise { background: var(--rise); }
+.board-legend i.fall { background: var(--fall); }
+.seat-board, .stock-board { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seat-head, .seat-row { display: grid; grid-template-columns: 176px minmax(0, 1fr); }
+.stock-head, .stock-row { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr); }
+.seat-head, .stock-head {
+  background: #f7f9fb;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  border-bottom: 1px solid var(--line);
+}
+.seat-head span, .stock-head span { padding: 7px 10px; }
+.seat-row, .stock-row { border-bottom: 1px solid var(--line); }
+.seat-row:last-child, .stock-row:last-child { border-bottom: 0; }
+.seat-row:nth-child(odd), .stock-row:nth-child(odd) { background: #fcfcfd; }
+.seat-name {
+  padding: 9px 10px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 4px 6px;
+  background: rgba(243, 245, 248, 0.55);
+}
+.seat-name strong { font-size: 14px; font-weight: 700; white-space: nowrap; }
+.seat-total { flex-basis: 100%; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.seat-total b { font-weight: 650; }
+.seat-total b.rise { color: var(--rise); }
+.seat-total b.fall { color: var(--fall); }
+.kind-tag {
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  font-weight: 650;
+  white-space: nowrap;
+  background: #eef2f6;
+  color: var(--muted);
+}
+.kind-tag.youzi { background: #fdf1f1; color: #9b2c31; }
+.kind-tag.quant { background: var(--accent-soft); color: var(--accent); }
+.kind-tag.institution { background: #fff6e0; color: #8a5a00; }
+.seat-trades, .stock-seats {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px 8px;
+  padding: 8px 10px;
+}
+.trade-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.trade-stock { color: var(--ink); font-weight: 600; }
+.trade-net { font-variant-numeric: tabular-nums; font-weight: 700; }
+.trade-net.rise { color: var(--rise); }
+.trade-net.fall { color: var(--fall); }
+.trade-net.flat { color: var(--muted); }
+.three-day { color: var(--muted); font-size: 11px; font-weight: 600; }
+.seat-chip.quant { border-color: #cfdcea; }
+.stock-rank {
+  padding: 10px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  color: #8a4b4f;
+  font-size: 15px;
+  border-right: 1px solid var(--line);
+}
+.stock-id { padding: 8px 10px; border-right: 1px solid var(--line); min-width: 0; }
+.stock-id strong { display: block; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.stock-meta { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stock-meta b { font-weight: 700; }
+.stock-meta b.rise { color: var(--rise); }
+.stock-meta b.fall { color: var(--fall); }
+.stock-meta b.flat { color: var(--muted); }
+.muted { color: var(--muted); }
+.board-empty {
+  border: 1px dashed #cfd8e3;
+  border-radius: 10px;
+  padding: 22px 18px;
+  background: #fafbfc;
+}
+.board-empty.small { padding: 14px 16px; }
+.board-empty h3 { margin: 2px 0 6px; font-size: 15px; }
+.board-empty p { margin: 0; color: var(--muted); line-height: 1.6; }
+@media (max-width: 980px) {
+  .board-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seat-head, .seat-row { grid-template-columns: 140px minmax(0, 1fr); }
+  .stock-head, .stock-row { grid-template-columns: 44px 124px minmax(0, 1fr); }
+}

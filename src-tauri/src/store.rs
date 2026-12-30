@@ -177,5 +177,41 @@ pub fn write_day(book: &mut Value, date: &str, patch: &Value) -> Result<(), Stri
     if let Some(dragon) = patch.get("dragon") {
         day["dragon"] = dragon.clone();
     }
+    if let Some(board) = patch.get("dragonBoard") {
+        merge_dragon_board(day, board)?;
+    }
     Ok(())
+}
+
+/// 龙虎榜游资/机构明细（可选字段 dragonBoard）。只合并传入的 seats / stocks，
+/// 没传的一侧保持原样；不触碰 dragonTitle 与 dragon 成色拆解。
+fn merge_dragon_board(day: &mut Value, board: &Value) -> Result<(), String> {
+    if board.is_null() {
+        if let Some(object) = day.as_object_mut() {
+            object.remove("dragonBoard");
+        }
+        return Ok(());
+    }
+    crate::validate::check_dragon_board(board)?;
+    let mut current = match day.get("dragonBoard") {
+        Some(existing) if existing.is_object() => existing.clone(),
+        _ => json!({}),
+    };
+    for key in ["seats", "stocks"] {
+        if let Some(value) = board.get(key) {
+            current[key] = value.clone();
+        }
+    }
+    day["dragonBoard"] = current;
+    Ok(())
+}
+
+/// 单独写入某一交易日的 dragonBoard。dragon 成色拆解与其它表保持不变。
+pub fn write_dragon_board(book: &mut Value, date: &str, board: &Value) -> Result<(), String> {
+    if board.get("seats").is_none() && board.get("stocks").is_none() && !board.is_null() {
+        return Err("dragonBoard 至少要有 seats 或 stocks。".into());
+    }
+    create_review(book, date)?;
+    let day = book["days"].get_mut(date).ok_or_else(|| format!("没有 {date}"))?;
+    merge_dragon_board(day, board)
 }

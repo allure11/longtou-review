@@ -3,7 +3,7 @@ use crate::formulas::{
     auction_ratio, auction_screen, broken_count, position_cap, seal_rate, AUCTION_K, AUCTION_L,
     POSITION_FORMULA, STAGE_LABELS,
 };
-use crate::store::{create_review, latest_date, load_book, save_book, write_day, write_thermometer};
+use crate::store::{create_review, latest_date, load_book, save_book, write_day, write_dragon_board, write_thermometer};
 use crate::validate::validate_book;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -145,6 +145,7 @@ pub fn handle_write(state: &SharedState, body: &Value) -> Result<Value, String> 
         Some("create") => create_review(&mut book, date)?,
         Some("thermometer") => write_thermometer(&mut book, date, &body["thermometer"])?,
         Some("day") => write_day(&mut book, date, &body["day"])?,
+        Some("dragonBoard") => write_dragon_board(&mut book, date, &body["board"])?,
         _ => return Err("未知动作".into()),
     }
     save_book(&state.paths.data_dir, &book)?;

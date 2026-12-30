@@ -13,7 +13,8 @@ fn tools() -> Value {
         {"name": "write_ladder", "description": "写入连板梯队七档。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "title": {"type": "string"}, "rows": {"type": "array"}}, "required": ["trade_date", "title", "rows"]}},
         {"name": "write_auction", "description": "写入早盘竞价筛选器。量比和初筛由公式计算。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "title": {"type": "string"}, "seats": {"type": "array"}, "note": {"type": "string"}}, "required": ["trade_date", "title", "seats"]}},
         {"name": "write_overview", "description": "写入当日复盘总览。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "rows": {"type": "array"}}, "required": ["trade_date", "rows"]}},
-        {"name": "write_dragon_tiger", "description": "写入龙虎榜成色拆解。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "title": {"type": "string"}, "rows": {"type": "array"}}, "required": ["trade_date", "title", "rows"]}},
+        {"name": "write_dragon_tiger", "description": "写入龙虎榜成色拆解。可选 board 同时写入当日游资/机构席位榜与个股榜（dragonBoard）；不传 board 时 dragonBoard 保持不变。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "title": {"type": "string"}, "rows": {"type": "array"}, "board": {"type": "object", "description": "可选。包含 seats（席位榜，每项含 name、kind、trades[{stock, code, net(万元), isThreeDay}]）和/或 stocks（个股榜，每项含 rank、name、code、changePct(小数)、seats[{name, kind, net(万元), isThreeDay}]）。只传其中一侧时，另一侧保持原样。", "properties": {"seats": {"type": "array"}, "stocks": {"type": "array"}}}}, "required": ["trade_date", "title", "rows"]}},
+        {"name": "write_dragon_board", "description": "单独写入或更新某一交易日的龙虎榜游资/机构明细 dragonBoard（席位榜 seats、个股榜 stocks）。只更新传入的一侧；不影响已有的 dragon 成色拆解和 dragonTitle。金额 net 以万元为单位，例如 +1.27亿 写 12700。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}, "seats": {"type": "array", "description": "席位榜：每个席位含 name、kind、trades[{stock, code, net, isThreeDay}]"}, "stocks": {"type": "array", "description": "个股榜：每只股票含 rank、name、code、changePct（小数）、seats[{name, kind, net, isThreeDay}]"}}, "required": ["trade_date"]}},
         {"name": "validate_review", "description": "校验某一交易日的公式列、七档合计和历史连续性。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}}, "required": ["trade_date"]}},
         {"name": "export_review", "description": "给出当前复盘的 Excel 导出地址。Excel 只是导出。", "inputSchema": {"type": "object", "properties": {"trade_date": {"type": "string"}}, "required": ["trade_date"]}}
     ])
@@ -76,11 +77,33 @@ fn run_tool(name: &str, args: &Value) -> Result<Value, String> {
             "/api/write",
             Some(json!({"action": "day", "date": date, "day": {"overview": args["rows"]}})),
         ),
-        "write_dragon_tiger" => call_app(
-            "POST",
-            "/api/write",
-            Some(json!({"action": "day", "date": date, "day": {"dragonTitle": args["title"], "dragon": args["rows"]}})),
-        ),
+        "write_dragon_tiger" => {
+            let mut day = json!({"dragonTitle": args["title"], "dragon": args["rows"]});
+            if let Some(board) = args.get("board") {
+                day["dragonBoard"] = board.clone();
+            }
+            call_app("POST", "/api/write", Some(json!({"action": "day", "date": date, "day": day})))
+        }
+        "write_dragon_board" => {
+            let mut board = json!({});
+            for key in ["seats", "stocks"] {
+                if let Some(value) = args.get(key) {
+                    board[key] = value.clone();
+                }
+            }
+            if board.as_object().map(|object| object.is_empty()).unwrap_or(true) {
+                if let Some(given) = args.get("board") {
+                    board = given.clone();
+                } else {
+                    return Err("write_dragon_board 至少要传 seats 或 stocks。".into());
+                }
+            }
+            call_app(
+                "POST",
+                "/api/write",
+                Some(json!({"action": "dragonBoard", "date": date, "board": board})),
+            )
+        }
         "validate_review" => {
             let day = call_app("GET", &format!("/api/day?date={date}"), None)?;
             let issues = day["issues"].as_array().cloned().unwrap_or_default();

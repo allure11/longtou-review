@@ -249,3 +249,77 @@ pub fn empty_day(date: &str) -> Value {
         "dragon": [{"item": "待补录", "confirmed": "待补录", "process": "待补录", "conclusion": "待补录"}]
     })
 }
+
+const SEAT_KINDS: [&str; 4] = ["youzi", "institution", "quant", "other"];
+
+fn check_kind(value: &Value, where_: &str) -> Result<(), String> {
+    if value.is_null() {
+        return Ok(());
+    }
+    match value.as_str() {
+        Some(kind) if SEAT_KINDS.contains(&kind) => Ok(()),
+        _ => Err(format!("{where_} 的 kind 只能是 youzi、institution、quant 或 other。")),
+    }
+}
+
+fn check_net(value: &Value, where_: &str) -> Result<(), String> {
+    if value.is_null() || value.is_number() {
+        return Ok(());
+    }
+    Err(format!("{where_} 的净额 net 必须是以万元为单位的数字，缺失时写 null。"))
+}
+
+/// 校验 dragonBoard 结构。字段缺失允许（向后兼容），类型不对则拒绝写入。
+pub fn check_dragon_board(board: &Value) -> Result<(), String> {
+    if !board.is_object() {
+        return Err("dragonBoard 必须是对象，包含 seats 或 stocks。".into());
+    }
+    if let Some(seats) = board.get("seats") {
+        let seats = seats.as_array().ok_or("dragonBoard.seats 必须是列表")?;
+        for (index, seat) in seats.iter().enumerate() {
+            let label = format!("席位第 {} 条", index + 1);
+            if !seat.is_object() {
+                return Err(format!("{label}必须是对象"));
+            }
+            if seat["name"].as_str().unwrap_or("").is_empty() {
+                return Err(format!("{label}缺少席位名 name"));
+            }
+            check_kind(&seat["kind"], &label)?;
+            if let Some(trades) = seat.get("trades") {
+                let trades = trades.as_array().ok_or_else(|| format!("{label}的 trades 必须是列表"))?;
+                for trade in trades {
+                    if trade["stock"].as_str().unwrap_or("").is_empty() {
+                        return Err(format!("{label}有一笔交易缺少股票名 stock"));
+                    }
+                    check_net(&trade["net"], &label)?;
+                }
+            }
+        }
+    }
+    if let Some(stocks) = board.get("stocks") {
+        let stocks = stocks.as_array().ok_or("dragonBoard.stocks 必须是列表")?;
+        for (index, stock) in stocks.iter().enumerate() {
+            let label = format!("个股第 {} 条", index + 1);
+            if !stock.is_object() {
+                return Err(format!("{label}必须是对象"));
+            }
+            if stock["name"].as_str().unwrap_or("").is_empty() {
+                return Err(format!("{label}缺少股票名 name"));
+            }
+            if !(stock["changePct"].is_null() || stock.get("changePct").is_none() || stock["changePct"].is_number()) {
+                return Err(format!("{label}的涨跌幅 changePct 必须是小数，例如 9.98% 写 0.0998"));
+            }
+            if let Some(seats) = stock.get("seats") {
+                let seats = seats.as_array().ok_or_else(|| format!("{label}的 seats 必须是列表"))?;
+                for seat in seats {
+                    if seat["name"].as_str().unwrap_or("").is_empty() {
+                        return Err(format!("{label}有席位缺少席位名 name"));
+                    }
+                    check_kind(&seat["kind"], &label)?;
+                    check_net(&seat["net"], &label)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
