@@ -24,7 +24,7 @@ const STAGE_RULE = {
   "6-主跌退潮期": "R0 主跌退潮",
 };
 
-const state = { book: null, day: null, date: "", tab: "overview", calendarMonth: "" };
+const state = { book: null, day: null, date: "", tab: "overview", calendarMonth: "", dragonView: "", dragonViewDate: "", dragonKind: "all", dragonQuery: "" };
 
 function show(value) {
   if (value === null || value === undefined || value === "") return "—";
@@ -49,6 +49,15 @@ function escapeHtml(value) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+function escapeAttr(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function plain(value) {
@@ -768,9 +777,381 @@ function renderAuction() {
   return `<section class="panel"><h3>早盘竞价</h3><p class="caption">下一交易日开盘前看这张表。${escapeHtml(auctionSummary(day.auction))}${missing ? " 竞价涨幅和竞价额还没有，表里显示 —。" : " 先看初筛结果。"}计划仓位都是 ${escapeHtml(pct(cap, 0))}。</p>${auctionTable(day.auction)}${details}<details class="original" data-key="auction-note"><summary>查看筛选说明原文</summary><div class="original-body"><article><p>${escapeHtml(day.auctionTitle)}</p><p>${escapeHtml(day.auctionNote)}</p></article></div></details></section>`;
 }
 
-function renderDragon() {
-  const day = state.day?.day;
-  if (!day) return renderMissing("龙虎榜");
+const SEAT_KIND_LABEL = { youzi: "游资", institution: "机构", quant: "量化", other: "其他" };
+const DRAGON_VIEWS = [
+  ["seats", "席位榜"],
+  ["stocks", "个股榜 TOP"],
+  ["quality", "成色拆解"],
+  ["aliases", "游资对照表"],
+];
+const DRAGON_KINDS = [
+  ["all", "全部"],
+  ["youzi", "游资"],
+  ["institution", "机构"],
+  ["quant", "量化"],
+];
+
+function seatKind(value) {
+  return SEAT_KIND_LABEL[value] ? value : "other";
+}
+
+// 展示层映射：原始营业部名 → 知名游资称呼。存储数据不改。
+function seatInfo(name, storedKind) {
+  if (window.SeatAliases) return window.SeatAliases.resolveSeat(name, storedKind);
+  const raw = String(name ?? "");
+  return { raw, alias: raw, group: raw, kind: seatKind(storedKind), matched: false };
+}
+
+function seatTitleAttr(info) {
+  const title = window.SeatAliases ? window.SeatAliases.seatTitle(info) : info.raw;
+  return title ? ` title="${escapeHtml(title).replaceAll('"', "&quot;")}"` : "";
+}
+
+function seatSearchHit(name, storedKind) {
+  const info = seatInfo(name, storedKind);
+  return matchesQuery(info.raw) || matchesQuery(info.alias) || matchesQuery(info.group);
+}
+
+function boardOf(day) {
+  const board = day?.dragonBoard;
+  if (!board || typeof board !== "object" || Array.isArray(board)) return null;
+  const seats = Array.isArray(board.seats) ? board.seats.filter((seat) => seat && seat.name) : [];
+  const stocks = Array.isArray(board.stocks) ? board.stocks.filter((stock) => stock && stock.name) : [];
+  if (!seats.length && !stocks.length) return null;
+  return { seats, stocks, derived: seats.length === 0 };
+}
+
+function hasDragonBoard(day) {
+  return Boolean(boardOf(day));
+}
+
+// 只写了个股榜时，按席位名反向聚合成席位榜。
+// 席位榜：同一知名游资名下的多个营业部合并成一行；未命中的营业部按原始全名各自成行。
+function mergeSeatsByAlias(seats) {
+  const map = new Map();
+  for (const seat of seats) {
+    if (!seat || !seat.name) continue;
+    const info = seatInfo(seat.name, seat.kind);
+    if (!map.has(info.group)) map.set(info.group, { name: info.alias, kind: info.kind, info, rawNames: [], trades: [] });
+    const group = map.get(info.group);
+    if (!group.rawNames.includes(seat.name)) group.rawNames.push(seat.name);
+    for (const trade of Array.isArray(seat.trades) ? seat.trades : []) {
+      if (!trade) continue;
+      group.trades.push({ ...trade, branch: trade.branch || seat.name });
+    }
+  }
+  return [...map.values()];
+}
+
+function boardSeats(board) {
+  if (!board.derived) return mergeSeatsByAlias(board.seats);
+  const map = new Map();
+  for (const stock of board.stocks) {
+    for (const seat of Array.isArray(stock.seats) ? stock.seats : []) {
+      if (!seat || !seat.name) continue;
+      const info = seatInfo(seat.name, seat.kind);
+      if (!map.has(info.group)) map.set(info.group, { name: info.alias, kind: info.kind, info, rawNames: [], trades: [] });
+      const group = map.get(info.group);
+      if (!group.rawNames.includes(seat.name)) group.rawNames.push(seat.name);
+      group.trades.push({
+        branch: seat.name,
+        stock: stock.name,
+        code: stock.code,
+        net: seat.net,
+        isThreeDay: Boolean(seat.isThreeDay),
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+// 只写了席位榜时，按股票反向聚合成个股榜（没有排名和涨跌幅，显示 —）。
+function boardStocks(board) {
+  if (board.stocks.length) return board.stocks;
+  const map = new Map();
+  for (const seat of board.seats) {
+    for (const trade of Array.isArray(seat.trades) ? seat.trades : []) {
+      if (!trade || !trade.stock) continue;
+      const key = trade.code || trade.stock;
+      if (!map.has(key)) map.set(key, { rank: null, name: trade.stock, code: trade.code, changePct: null, seats: [] });
+      map.get(key).seats.push({ name: trade.branch || seat.name, kind: seat.kind, net: trade.net, isThreeDay: Boolean(trade.isThreeDay) });
+    }
+  }
+  return [...map.values()];
+}
+
+function netNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function trimZeros(text) {
+  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+}
+
+// net 以万元为单位：绝对值 >= 10000 万显示为亿。
+function formatNet(value, signed = true) {
+  const n = netNumber(value);
+  if (n === null) return "—";
+  const abs = Math.abs(n);
+  const body = abs >= 10000 ? `${trimZeros((abs / 10000).toFixed(2))}亿` : `${trimZeros(abs.toFixed(2))}万`;
+  const sign = n < 0 ? "-" : n > 0 && signed ? "+" : "";
+  return `${sign}${body}`;
+}
+
+function netTone(value) {
+  const n = netNumber(value);
+  if (n === null || n === 0) return "flat";
+  return n > 0 ? "rise" : "fall";
+}
+
+function kindTag(kind) {
+  const key = seatKind(kind);
+  return `<span class="kind-tag ${key}">${SEAT_KIND_LABEL[key]}</span>`;
+}
+
+function threeDayTag(flag) {
+  return flag ? `<span class="three-day">(三日)</span>` : "";
+}
+
+function currentDragonView() {
+  if (state.dragonView && state.dragonViewDate === state.date) return state.dragonView;
+  return hasDragonBoard(state.day?.day) ? "seats" : "quality";
+}
+
+function dragonSummary(board) {
+  const seats = boardSeats(board);
+  const stocks = boardStocks(board);
+  const counts = { youzi: 0, institution: 0, quant: 0, other: 0 };
+  let top = null;
+  let instNet = 0;
+  let instKnown = 0;
+  for (const seat of seats) {
+    const kind = seatKind(seat.kind);
+    counts[kind] += 1;
+    const trades = Array.isArray(seat.trades) ? seat.trades : [];
+    const nets = trades.map((trade) => netNumber(trade.net)).filter((n) => n !== null);
+    const total = nets.length ? nets.reduce((sum, n) => sum + n, 0) : null;
+    if (total !== null && (top === null || total > top.total)) top = { name: seat.name, kind, total };
+    if (kind === "institution" && total !== null) {
+      instNet += total;
+      instKnown += 1;
+    }
+  }
+  const breakdown = ["youzi", "quant", "institution", "other"]
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => `${SEAT_KIND_LABEL[kind]} ${counts[kind]}`)
+    .join(" · ");
+  const inst = counts.institution
+    ? `<b class="${netTone(instNet)}">${escapeHtml(formatNet(instNet))}</b><small>${counts.institution} 个机构席位合计${instKnown < counts.institution ? "（部分净额缺失）" : ""}</small>`
+    : `<b class="flat">未单列</b><small>本日明细中没有机构席位</small>`;
+  return `<div class="board-summary">
+    <div class="board-stat"><span>上榜席位</span><b>${seats.length}</b><small>${escapeHtml(breakdown || "—")}${board.derived ? " · 由个股榜归并" : ""}</small></div>
+    <div class="board-stat"><span>上榜个股</span><b>${stocks.length}</b><small>${board.stocks.length ? "个股榜收录" : "由席位榜归并"}</small></div>
+    <div class="board-stat"><span>净流入最大席位</span><b class="${top ? netTone(top.total) : "flat"}">${top ? `${escapeHtml(top.name)} ${escapeHtml(formatNet(top.total))}` : "—"}</b><small>按该席位当日各笔净额合计</small></div>
+    <div class="board-stat"><span>机构动向</span>${inst}</div>
+  </div>`;
+}
+
+function dragonToolbar(view) {
+  const seg = DRAGON_VIEWS.map(([id, label]) => `<button type="button" role="tab" data-dragon-view="${id}" aria-selected="${view === id ? "true" : "false"}" class="${view === id ? "active" : ""}">${label}</button>`).join("");
+  const views = `<div class="seg" role="tablist" aria-label="龙虎榜视图">${seg}</div>`;
+  if (view === "quality") return `<div class="board-toolbar">${views}</div>`;
+  const kinds = DRAGON_KINDS.map(([id, label]) => `<button type="button" data-dragon-kind="${id}" aria-pressed="${state.dragonKind === id ? "true" : "false"}" class="${state.dragonKind === id ? "active" : ""}">${label}</button>`).join("");
+  const placeholder = view === "aliases" ? "搜索游资称呼或营业部" : "搜索股票或席位";
+  const query = state.dragonQuery ?? "";
+  return `<div class="board-toolbar">
+    ${views}
+    <div class="board-filters">
+      <div class="seg kinds" role="group" aria-label="席位类型">${kinds}</div>
+      <div class="board-search-wrap">
+        <input id="dragon-search" class="board-search" type="text" placeholder="${placeholder}" value="${escapeAttr(query)}" aria-label="${placeholder}" aria-controls="dragon-results" autocomplete="off" spellcheck="false" title="多个关键词用空格分隔；按 Esc 清空" />
+        <button type="button" class="search-clear" aria-label="清空搜索" title="清空搜索（Esc）"${query ? "" : " hidden"}>×</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function dragonQueryTerms() {
+  const terms = String(state.dragonQuery ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.length > 1 ? terms : [];
+}
+
+function matchesQuery(text) {
+  const query = state.dragonQuery.trim().toLowerCase();
+  if (!query) return true;
+  const value = String(text ?? "").toLowerCase();
+  const terms = dragonQueryTerms();
+  if (terms.length) return terms.every((term) => value.includes(term));
+  return value.includes(query);
+}
+
+function termHit(term, values) {
+  return values.some((value) => String(value ?? "").toLowerCase().includes(term));
+}
+
+function seatSearchValues(name, storedKind) {
+  const info = seatInfo(name, storedKind);
+  return [info.raw, info.alias, info.group];
+}
+
+function dragonMatchCount(count, unit) {
+  if (!state.dragonQuery.trim() && state.dragonKind === "all") return "";
+  return `<span class="dragon-match-count" role="status" aria-live="polite">匹配 ${count} ${unit}</span>`;
+}
+
+function kindAllowed(kind) {
+  return state.dragonKind === "all" || seatKind(kind) === state.dragonKind;
+}
+
+function filterEmpty(text) {
+  return `<div class="board-empty small"><p class="empty-kicker">无匹配</p><p>${escapeHtml(text)}</p></div>`;
+}
+
+function netFlowCell(entries, unit = "个席位") {
+  const nets = entries
+    .map((entry) => {
+      const value = entry?.net;
+      if (typeof value !== "number" && typeof value !== "string") return null;
+      if (typeof value === "string" && value.trim() === "") return null;
+      return netNumber(value);
+    })
+    .filter((n) => n !== null);
+  // 消除十进制金额累加产生的浮点尾差。
+  const sum = (values) => Number(values.reduce((total, n) => total + n, 0).toFixed(8)) || 0;
+  const buys = nets.filter((n) => n > 0);
+  const sells = nets.filter((n) => n < 0);
+  const total = nets.length ? sum(nets) : null;
+  const tone = netTone(total);
+  const buyTotal = sum(buys);
+  const sellTotal = sum(sells);
+  const title = `全部 ${entries.length} ${unit}合计：买入合计 ${formatNet(buyTotal)}，卖出合计 ${formatNet(sellTotal)}，净额 ${formatNet(total)}` +
+    (nets.length < entries.length ? `（${entries.length - nets.length} ${unit === "笔" ? "笔" : "个席位"}净额缺失，未计入）` : "");
+  let detail = "";
+  if (unit === "笔") detail = `${entries.length} 笔`;
+  else if (total !== null) detail = total > 0 ? "净流入" : total < 0 ? "净流出" : "持平";
+  return `<div class="fund-flow" title="${escapeAttr(title)}" data-net="${total === null ? "" : total}"><b class="fund-flow-value ${tone}">${escapeHtml(formatNet(total))}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</div>`;
+}
+
+function renderSeatBoard(board) {
+  const seats = boardSeats(board);
+  const query = state.dragonQuery.trim();
+  const rows = [];
+  for (const seat of seats) {
+    if (!kindAllowed(seat.kind)) continue;
+    const trades = Array.isArray(seat.trades) ? seat.trades : [];
+    const rawNames = Array.isArray(seat.rawNames) && seat.rawNames.length ? seat.rawNames : [seat.name];
+    const terms = dragonQueryTerms();
+    let seatHit;
+    let shown;
+    if (terms.length) {
+      const seatValues = [seat.name, ...rawNames.flatMap((raw) => seatSearchValues(raw, seat.kind))];
+      seatHit = terms.every((term) => termHit(term, seatValues));
+      shown = seatHit ? trades : trades.filter((trade) => terms.every((term) => termHit(term, seatValues) || termHit(term, [trade.stock, trade.code])));
+    } else {
+      seatHit = matchesQuery(seat.name) || rawNames.some((raw) => seatSearchHit(raw, seat.kind));
+      shown = seatHit ? trades : trades.filter((trade) => matchesQuery(trade.stock) || matchesQuery(trade.code));
+    }
+    if (query && !seatHit && !shown.length) continue;
+    const chips = shown
+      .map((trade) => {
+        const branch = trade.branch || rawNames[0];
+        const info = seatInfo(branch, seat.kind);
+        const branchTitle = rawNames.length > 1 || info.alias !== info.raw ? ` title="${escapeHtml(`营业部：${branch}`).replaceAll('"', "&quot;")}"` : "";
+        return `<span class="trade-chip"${branchTitle}><span class="trade-stock">${escapeHtml(trade.stock)}</span>${threeDayTag(trade.isThreeDay)}<span class="trade-net ${netTone(trade.net)}">${escapeHtml(formatNet(trade.net, false))}</span></span>`;
+      })
+      .join("");
+    const headInfo = seat.info || seatInfo(rawNames[0], seat.kind);
+    const branchCount = rawNames.filter((raw) => raw !== seat.name).length;
+    const merged = branchCount > 1 ? `<span class="seat-branches">${branchCount} 个营业部合并</span>` : "";
+    const nameTitle = headInfo.matched || rawNames.length > 1 ? ` title="${escapeHtml([`原营业部：${rawNames.join("；")}`, headInfo.style ? `风格：${headInfo.style}` : "", headInfo.risk ? `风险：${headInfo.risk}` : ""].filter(Boolean).join("\n")).replaceAll('"', "&quot;")}"` : "";
+    rows.push(`<div class="seat-row">
+      <div class="seat-name"><strong class="${headInfo.matched ? "alias-name" : "branch-name"}"${nameTitle}>${escapeHtml(seat.name)}</strong>${kindTag(seat.kind)}${merged}</div>
+      ${netFlowCell(trades, "笔")}
+      <div class="seat-trades">${chips || `<span class="muted">—</span>`}</div>
+    </div>`);
+  }
+  const legend = `<div class="board-legend"><span><i class="rise"></i>净流入</span><span><i class="fall"></i>净流出</span><span><span class="three-day">(三日)</span>三日榜</span>${board.derived ? "<span>席位由个股榜归并</span>" : ""}${dragonMatchCount(rows.length, "个席位")}</div>`;
+  const body = rows.length ? `<div class="seat-board"><div class="seat-head"><span>席位</span><span class="fund-flow-head">资金动向</span><span>当日买卖个股（含金额）</span></div>${rows.join("")}</div>` : filterEmpty("当前筛选条件下没有席位。换一个类型或清空搜索。");
+  return `${legend}${body}`;
+}
+
+function renderStockBoard(board) {
+  const stocks = boardStocks(board);
+  const query = state.dragonQuery.trim();
+  const rows = [];
+  stocks.forEach((stock, index) => {
+    const seats = Array.isArray(stock.seats) ? stock.seats : [];
+    const terms = dragonQueryTerms();
+    const stockHit = matchesQuery(stock.name) || matchesQuery(stock.code);
+    let shown = seats.filter((seat) => seat && seat.name && kindAllowed(seatInfo(seat.name, seat.kind).kind));
+    if (terms.length && !stockHit) {
+      shown = shown.filter((seat) => {
+        const values = seatSearchValues(seat.name, seat.kind);
+        return terms.every((term) => termHit(term, [stock.name, stock.code]) || termHit(term, values));
+      });
+    } else if (query && !stockHit) shown = shown.filter((seat) => seatSearchHit(seat.name, seat.kind));
+    if (state.dragonKind !== "all" && !shown.length) return;
+    if (query && !stockHit && !shown.length) return;
+    const rankLabel = stock.rank === null ? "—" : String(stock.rank ?? index + 1).padStart(2, "0");
+    const pctValue = netNumber(stock.changePct);
+    const chips = shown
+      .map((seat) => {
+        const info = seatInfo(seat.name, seat.kind);
+        return `<span class="trade-chip seat-chip ${seatKind(info.kind)}${info.matched ? " mapped" : " unmapped"}"${seatTitleAttr(info)}><span class="trade-stock">${escapeHtml(info.alias)}</span>${threeDayTag(seat.isThreeDay)}<span class="trade-net ${netTone(seat.net)}">${escapeHtml(formatNet(seat.net))}</span></span>`;
+      })
+      .join("");
+    rows.push(`<div class="stock-row">
+      <div class="stock-rank">${rankLabel}</div>
+      <div class="stock-id"><strong>${escapeHtml(stock.name)}</strong><span class="stock-meta"><span>${escapeHtml(show(stock.code))}</span><b class="${netTone(pctValue)}">${escapeHtml(signedPct(pctValue))}</b></span></div>
+      ${netFlowCell(seats)}
+      <div class="stock-seats">${chips || `<span class="muted">—</span>`}</div>
+    </div>`);
+  });
+  const legend = `<div class="board-legend"><span><i class="rise"></i>净买入</span><span><i class="fall"></i>净卖出</span><span>席位按榜单原序列出</span>${board.stocks.length ? "" : "<span>由席位榜归并，排名与涨跌幅待补录</span>"}${dragonMatchCount(rows.length, "只")}</div>`;
+  const body = rows.length ? `<div class="stock-board"><div class="stock-head"><span>排名</span><span>股票名称</span><span class="fund-flow-head">资金动向</span><span>席位（买方 · 卖方）</span></div>${rows.join("")}</div>` : filterEmpty("当前筛选条件下没有个股。换一个类型或清空搜索。");
+  return `${legend}${body}`;
+}
+
+const ALIAS_KIND_LABEL = { youzi: "游资", institution: "机构", quant: "量化", other: "其他/北向" };
+
+function renderAliasTable() {
+  const all = window.SeatAliases ? window.SeatAliases.entries() : [];
+  const query = state.dragonQuery.trim().toLowerCase();
+  const rows = [];
+  for (const entry of all) {
+    if (state.dragonKind !== "all" && entry.kind !== state.dragonKind) continue;
+    const hay = [entry.alias, entry.person, entry.style, entry.risk, entry.tier, ...(entry.names || []), ...entry.seats.map((s) => s.label), ...(entry.rules || []).flatMap((r) => [r.broker, ...(r.keywords || [])])].join(" ").toLowerCase();
+    if (query && !matchesQuery(hay)) continue;
+    const seats = entry.seats
+      .map((s) => `<div class="alias-seat"><span class="alias-role">${escapeHtml(s.role)}</span><span>${escapeHtml(s.label)}</span>${s.note ? `<small>${escapeHtml(s.note)}</small>` : ""}</div>`)
+      .join("");
+    const source = escapeHtml(entry.source === "excel" ? "对照表" : entry.source === "screenshot" ? "12-29 截图" : (entry.source || ""));
+    rows.push(`<tr>
+      <td class="alias-name-cell"><strong>${escapeHtml(entry.alias)}</strong><span class="kind-tag ${escapeHtml(entry.kind)}">${ALIAS_KIND_LABEL[entry.kind] || "其他"}</span><small>${source}${entry.no ? ` · 第${entry.no}条` : ""}</small></td>
+      <td class="wrap">${escapeHtml(entry.person || "—")}</td>
+      <td class="wrap alias-seats">${seats}</td>
+      <td class="wrap">${escapeHtml(entry.style || "—")}</td>
+      <td>${escapeHtml(entry.risk && entry.risk !== "—" ? entry.risk : "—")}</td>
+    </tr>`);
+  }
+  const legend = `<div class="board-legend"><span>共 ${all.length} 个称呼：保存在本地复盘数据中，可通过 MCP 新增、修改和删除。</span><span>匹配同时要求券商（含合并更名）和营业部关键词；未收录的营业部在龙虎榜保留全名。</span>${dragonMatchCount(rows.length, "条")}</div>`;
+  const body = rows.length
+    ? `<div class="table-wrap alias-wrap"><table class="alias-table"><thead><tr><th>游资称呼</th><th>真实姓名/帮派</th><th>对应席位</th><th>操作风格</th><th>风险等级</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : filterEmpty("对照表里没有匹配的游资或营业部。");
+  return `${legend}${body}`;
+}
+
+function renderBoardMissing(view) {
+  const label = view === "stocks" ? "个股榜" : "席位榜";
+  return `<div class="board-empty"><p class="empty-kicker">待补录</p><h3>${escapeHtml(state.date)} ${label}待补录</h3><p>这一天还没有游资、机构席位明细和上榜个股数据，没有补造。原有的龙虎榜成色拆解在「成色拆解」里。</p></div>`;
+}
+
+function renderDragonQuality(day) {
+  if (!Array.isArray(day.dragon)) {
+    return `<div class="board-empty"><p class="empty-kicker">待补录</p><h3>龙虎榜成色拆解待补录</h3><p>这一天还没有成色拆解正文，没有补造。</p></div>`;
+  }
   const body = day.dragon
     .map((row) => {
       const conclusion = String(row.conclusion || "");
@@ -783,7 +1164,72 @@ function renderDragon() {
   const original = day.dragon
     .map((row) => `<article><h4>${escapeHtml(row.item)}</h4><p>${escapeHtml(row.confirmed)}</p><p>${escapeHtml(row.process)}</p><p>${escapeHtml(row.conclusion)}</p></article>`)
     .join("");
-  return `<section class="panel"><h3>龙虎榜</h3><p class="caption">先看结论。营业部明细没取到的，原文里仍写不可确认。</p><table><thead><tr><th>检查</th><th>结果</th><th>结论</th></tr></thead><tbody>${body}</tbody></table><details class="original" data-key="dragon-all"><summary>查看原文</summary><div class="original-body"><article><p>${escapeHtml(day.dragonTitle)}</p></article>${original}</div></details></section>`;
+  return `<table><thead><tr><th>检查</th><th>结果</th><th>结论</th></tr></thead><tbody>${body}</tbody></table><details class="original" data-key="dragon-all"><summary>查看原文</summary><div class="original-body"><article><p>${escapeHtml(day.dragonTitle)}</p></article>${original}</div></details>`;
+}
+
+function dragonResults() {
+  const day = state.day?.day;
+  if (!day) return renderMissing("龙虎榜");
+  const board = boardOf(day);
+  const view = currentDragonView();
+  let content = "";
+  let summary = "";
+  if (view === "quality") {
+    content = renderDragonQuality(day);
+  } else if (view === "aliases") {
+    content = renderAliasTable();
+  } else if (!board) {
+    content = renderBoardMissing(view);
+  } else {
+    summary = dragonSummary(board);
+    content = view === "stocks" ? renderStockBoard(board) : renderSeatBoard(board);
+  }
+  return `${summary}${content}`;
+}
+
+function dragonCaption(view, board) {
+  const caption = view === "aliases"
+    ? `<p class="caption">营业部与知名游资的本地对照。龙虎榜按它显示游资称呼，原始营业部名称仍保留在数据里。</p>`
+    : board
+    ? `<p class="caption">席位榜看各游资、机构当日买卖了哪些股票；个股榜看每只上榜股票背后的席位。金额为净额。知名席位显示游资称呼，悬停可看原营业部；未收录的营业部显示全名。</p>`
+    : `<p class="caption">先看结论。营业部明细没取到的，原文里仍写不可确认。</p>`;
+  return caption;
+}
+
+function renderDragon() {
+  const day = state.day?.day;
+  if (!day) return renderMissing("龙虎榜");
+  const board = boardOf(day);
+  const view = currentDragonView();
+  const caption = dragonCaption(view, board);
+  return `<section class="panel dragon-panel"><div class="board-title"><h3>龙虎榜</h3>${caption}</div>${dragonToolbar(view)}<div id="dragon-results">${dragonResults()}</div></section>`;
+}
+
+function syncDragonClear() {
+  const input = document.getElementById("dragon-search");
+  const clear = document.querySelector("#panel .search-clear");
+  if (input && clear) clear.hidden = input.value.length === 0;
+}
+
+function updateDragonResults() {
+  const results = document.getElementById("dragon-results");
+  syncDragonClear();
+  if (!results) return;
+  if (dragonComposing) return;
+  const html = dragonResults();
+  const opened = openKeys();
+  const table = results.querySelector(".table-wrap");
+  const scroll = table ? { top: table.scrollTop, left: table.scrollLeft } : null;
+  if (dragonResultsHtml !== html) {
+    results.innerHTML = html;
+    dragonResultsHtml = html;
+    restoreOpen(opened);
+    const next = results.querySelector(".table-wrap");
+    if (next && scroll) {
+      next.scrollTop = scroll.top;
+      next.scrollLeft = scroll.left;
+    }
+  }
 }
 
 function renderMissing(name) {
@@ -833,6 +1279,22 @@ function restoreOpen(keys) {
   }
 }
 
+let dragonComposing = false;
+let dragonResultsHtml = null;
+let renderedData = null;
+
+function dataSnapshot() {
+  return JSON.stringify([state.date, state.book, state.day, state.book?.seatAliases ?? null]);
+}
+
+function issuesHtml() {
+  const issues = state.day?.issues ?? [];
+  const box = document.getElementById("issues");
+  const list = document.getElementById("issue-list");
+  box.hidden = issues.length === 0;
+  list.innerHTML = issues.map((issue) => `<li class="${issue.level}">${escapeHtml(issue.message)}</li>`).join("");
+}
+
 async function refresh(nextDate) {
   const keepScroll = !nextDate || nextDate === state.date;
   const book = await invoke("book");
@@ -841,28 +1303,70 @@ async function refresh(nextDate) {
   state.book = book;
   state.date = chosen;
   state.day = day;
-  render({ keepScroll });
+  if (window.SeatAliases) {
+    window.SeatAliases.setEntries(book?.seatAliases, { silent: true });
+  }
+  render({ keepScroll, refresh: true });
 }
+
+window.addEventListener("seat-aliases-changed", () => {
+  if (!state.book) return;
+  if (state.tab === "dragon" && document.querySelector("#panel .dragon-panel")) {
+    // 输入法组词结束后，已有的 compositionend 处理会刷新结果。
+    updateDragonResults();
+  } else if (state.tab !== "dragon") {
+    render({ keepScroll: true });
+  }
+});
 
 function render(options = {}) {
   const keepScroll = Boolean(options.keepScroll);
+  const snapshot = dataSnapshot();
+  if (options.refresh && state.tab === "dragon" && renderedData !== null && renderedData.date === state.date && document.querySelector("#panel .dragon-panel")) {
+    if (renderedData.snapshot === snapshot) return;
+    const input = document.getElementById("dragon-search");
+    const results = document.getElementById("dragon-results");
+    const active = input && results && (document.activeElement === input || dragonComposing);
+    if (active && state.day?.day) {
+      // Keep the current view while the user is typing, even if incoming data changes the default view.
+      if (currentDragonView() !== renderedData.view) {
+        state.dragonView = renderedData.view;
+        state.dragonViewDate = state.date;
+      }
+      renderCalendar();
+      renderDecision();
+      renderTabs();
+      issuesHtml();
+      const caption = document.querySelector("#panel .board-title .caption");
+      if (caption) {
+        const nextCaption = dragonCaption(currentDragonView(), boardOf(state.day.day));
+        if (caption.outerHTML !== nextCaption) caption.outerHTML = nextCaption;
+      }
+      renderedData = { date: state.date, snapshot, view: currentDragonView() };
+      updateDragonResults();
+      return;
+    }
+  }
   const pageY = keepScroll ? window.scrollY : 0;
   const table = document.querySelector(".table-wrap");
-  const tableY = keepScroll && table ? table.scrollTop : 0;
+  const tableY = keepScroll && table ? table.scrollTop : null;
   const opened = keepScroll ? openKeys() : [];
+  const searchFocus = captureDragonSearch();
   renderCalendar();
   renderDecision();
   renderTabs();
+  dragonComposing = false;
   document.getElementById("panel").innerHTML = renderPanel();
-  const issues = state.day?.issues ?? [];
-  const box = document.getElementById("issues");
-  const list = document.getElementById("issue-list");
-  box.hidden = issues.length === 0;
-  list.innerHTML = issues.map((issue) => `<li class="${issue.level}">${escapeHtml(issue.message)}</li>`).join("");
+  dragonResultsHtml = state.tab === "dragon" && state.day?.day ? dragonResults() : null;
+  renderedData = { date: state.date, snapshot, view: state.tab === "dragon" ? currentDragonView() : "" };
+  issuesHtml();
   restoreOpen(opened);
+  restoreDragonSearch(searchFocus);
   window.scrollTo(0, pageY);
   const nextTable = document.querySelector(".table-wrap");
-  if (nextTable) nextTable.scrollTop = tableY;
+  if (nextTable) {
+    nextTable.scrollTop = tableY === null ? nextTable.scrollHeight : tableY;
+  }
 }
 
 function monthKey(date) {
@@ -966,6 +1470,8 @@ refresh()
   .catch(showError);
 
 document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (event.isComposing || dragonComposing || (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)))) return;
   const index = ["1", "2", "3", "4", "5"].indexOf(event.key);
   if (index < 0 || event.metaKey || event.ctrlKey || event.altKey) return;
   state.tab = TABS[index][0];
@@ -975,3 +1481,81 @@ document.addEventListener("keydown", (event) => {
 setInterval(() => {
   refresh().catch(() => undefined);
 }, 4000);
+
+function captureDragonSearch() {
+  const input = document.getElementById("dragon-search");
+  if (!input || document.activeElement !== input) return null;
+  return { start: input.selectionStart, end: input.selectionEnd };
+}
+
+function restoreDragonSearch(focus) {
+  if (!focus) return;
+  const input = document.getElementById("dragon-search");
+  if (!input) return;
+  input.focus();
+  try {
+    input.setSelectionRange(focus.start, focus.end);
+  } catch {
+    // 某些输入类型不支持选区，忽略即可。
+  }
+}
+
+document.getElementById("panel").addEventListener("click", (event) => {
+  const view = event.target.closest("[data-dragon-view]");
+  if (view) {
+    state.dragonView = view.dataset.dragonView;
+    state.dragonViewDate = state.date;
+    render({ keepScroll: true });
+    return;
+  }
+  if (event.target.closest(".search-clear")) {
+    clearDragonSearch();
+    return;
+  }
+  const kind = event.target.closest("[data-dragon-kind]");
+  if (kind) {
+    state.dragonKind = kind.dataset.dragonKind;
+    render({ keepScroll: true });
+  }
+});
+
+function clearDragonSearch() {
+  const input = document.getElementById("dragon-search");
+  if (!input) return;
+  input.value = "";
+  state.dragonQuery = "";
+  dragonComposing = false;
+  updateDragonResults();
+  input.focus({ preventScroll: true });
+}
+
+const dragonPanel = document.getElementById("panel");
+dragonPanel.addEventListener("mousedown", (event) => {
+  if (event.target.closest(".search-clear")) event.preventDefault();
+});
+dragonPanel.addEventListener("compositionstart", (event) => {
+  if (event.target && event.target.id === "dragon-search") dragonComposing = true;
+});
+dragonPanel.addEventListener("input", (event) => {
+  if (event.target && event.target.id === "dragon-search") {
+    syncDragonClear();
+    if (event.isComposing || dragonComposing) return;
+    state.dragonQuery = event.target.value;
+    updateDragonResults();
+  }
+});
+dragonPanel.addEventListener("compositionend", (event) => {
+  if (event.target && event.target.id === "dragon-search") {
+    dragonComposing = false;
+    state.dragonQuery = event.target.value;
+    updateDragonResults();
+  }
+});
+dragonPanel.addEventListener("keydown", (event) => {
+  if (!event.target || event.target.id !== "dragon-search") return;
+  if (event.key !== "Escape" && event.key !== "Esc") return;
+  if (event.isComposing || dragonComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  event.stopPropagation();
+  clearDragonSearch();
+});
