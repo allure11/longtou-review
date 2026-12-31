@@ -572,8 +572,8 @@ button.cal-day.selected:hover {
 .board-legend i.rise { background: var(--rise); }
 .board-legend i.fall { background: var(--fall); }
 .seat-board, .stock-board { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.seat-head, .seat-row { display: grid; grid-template-columns: 176px minmax(0, 1fr); }
-.stock-head, .stock-row { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr); }
+.seat-head, .seat-row { display: grid; grid-template-columns: 170px 124px minmax(0, 1fr); }
+.stock-head, .stock-row { display: grid; grid-template-columns: 52px 136px 124px minmax(0, 1fr); }
 .seat-head, .stock-head {
   background: #f7f9fb;
   color: var(--muted);
@@ -596,10 +596,27 @@ button.cal-day.selected:hover {
   background: rgba(243, 245, 248, 0.55);
 }
 .seat-name strong { font-size: 14px; font-weight: 700; white-space: nowrap; }
-.seat-total { flex-basis: 100%; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.seat-total b { font-weight: 650; }
-.seat-total b.rise { color: var(--rise); }
-.seat-total b.fall { color: var(--fall); }
+.seat-head .fund-flow-head, .stock-head .fund-flow-head { text-align: right; }
+.fund-flow {
+  padding: 8px 10px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+  cursor: help;
+}
+.fund-flow .fund-flow-value { font-size: 14px; line-height: 21px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fund-flow .fund-flow-value.rise { color: var(--rise); }
+.fund-flow .fund-flow-value.fall { color: var(--fall); }
+.fund-flow .fund-flow-value.flat { color: var(--muted); }
+.fund-flow small { color: var(--muted); font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stock-seats .trade-chip, .seat-trades .trade-chip { max-width: 100%; flex-wrap: wrap; }
+.stock-seats .trade-chip .trade-stock, .seat-trades .trade-chip .trade-stock { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .kind-tag {
   font-size: 11px;
   line-height: 1;
@@ -614,6 +631,7 @@ button.cal-day.selected:hover {
 .kind-tag.quant { background: var(--accent-soft); color: var(--accent); }
 .kind-tag.institution { background: #fff6e0; color: #8a5a00; }
 .seat-trades, .stock-seats {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
@@ -665,10 +683,14 @@ button.cal-day.selected:hover {
 .board-empty.small { padding: 14px 16px; }
 .board-empty h3 { margin: 2px 0 6px; font-size: 15px; }
 .board-empty p { margin: 0; color: var(--muted); line-height: 1.6; }
+@media (min-width: 981px) and (max-width: 1180px) {
+  .seat-head, .seat-row { grid-template-columns: 150px 112px minmax(0, 1fr); }
+  .stock-head, .stock-row { grid-template-columns: 44px 124px 112px minmax(0, 1fr); }
+}
 @media (max-width: 980px) {
   .board-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .seat-head, .seat-row { grid-template-columns: 140px minmax(0, 1fr); }
-  .stock-head, .stock-row { grid-template-columns: 44px 124px minmax(0, 1fr); }
+  .seat-head, .seat-row { grid-template-columns: 140px 112px minmax(0, 1fr); }
+  .stock-head, .stock-row { grid-template-columns: 44px 124px 112px minmax(0, 1fr); }
 }
 
 /* 营业部 → 游资称呼 */

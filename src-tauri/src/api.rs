@@ -55,6 +55,7 @@ pub fn book_payload(book: &Value) -> Value {
         "thermometerTitle": book["thermometerTitle"],
         "thermometer": book["thermometer"],
         "issues": validate_book(book, &date),
+        "seatAliases": crate::store::effective_seat_aliases(book),
     })
 }
 
@@ -137,10 +138,54 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn query_param(url: &str, wanted: &str) -> String {
+    let Some((_, query)) = url.split_once('?') else {
+        return String::new();
+    };
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == wanted {
+            let bytes = value.as_bytes();
+            let mut out = Vec::new();
+            let mut index = 0;
+            while index < bytes.len() {
+                if bytes[index] == b'%' && index + 2 < bytes.len() {
+                    let high = (bytes[index + 1] as char).to_digit(16);
+                    let low = (bytes[index + 2] as char).to_digit(16);
+                    if let (Some(high), Some(low)) = (high, low) {
+                        out.push((high * 16 + low) as u8);
+                        index += 3;
+                        continue;
+                    }
+                }
+                out.push(if bytes[index] == b'+' { b' ' } else { bytes[index] });
+                index += 1;
+            }
+            return String::from_utf8_lossy(&out).into_owned();
+        }
+    }
+    String::new()
+}
+
 pub fn handle_write(state: &SharedState, body: &Value) -> Result<Value, String> {
     let date = body["date"].as_str().unwrap_or("");
     let _guard = state.lock.lock().map_err(|_| "数据锁失败")?;
     let mut book = load_book(&state.paths.data_dir, &state.paths.seed_path)?;
+    match body["action"].as_str() {
+        Some("upsertSeatAlias") => {
+            let entry = body.get("entry").ok_or("缺少 entry（游资对照条目）")?;
+            let result = crate::store::upsert_seat_alias(&mut book, entry)?;
+            save_book(&state.paths.data_dir, &book)?;
+            return Ok(result);
+        }
+        Some("deleteSeatAlias") => {
+            let alias = body["alias"].as_str().ok_or("缺少 alias（游资称呼）")?;
+            let result = crate::store::delete_seat_alias(&mut book, alias)?;
+            save_book(&state.paths.data_dir, &book)?;
+            return Ok(result);
+        }
+        _ => {}
+    }
     match body["action"].as_str() {
         Some("create") => create_review(&mut book, date)?,
         Some("thermometer") => write_thermometer(&mut book, date, &body["thermometer"])?,
@@ -176,6 +221,15 @@ pub fn start_api(state: Arc<SharedState>) -> Result<(), String> {
             }
             if method == Method::Get && path == "/api/book" {
                 match with_book(&state, |book| Ok(book_payload(book))) {
+                    Ok(body) => respond_json(request, 200, body),
+                    Err(error) => respond_json(request, 400, json!({"error": error})),
+                }
+                continue;
+            }
+            if method == Method::Get && path == "/api/seat-aliases" {
+                let query = query_param(&url, "query");
+                let kind = query_param(&url, "kind");
+                match with_book(&state, |book| crate::store::list_seat_aliases(book, &query, &kind)) {
                     Ok(body) => respond_json(request, 200, body),
                     Err(error) => respond_json(request, 400, json!({"error": error})),
                 }
